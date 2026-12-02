@@ -48,6 +48,10 @@ Diese Teile in `src/legacy/app.js` dürfen bei Layout-/Design-Umbauten nicht ver
 - Build-Check: `npx vite build --outDir <Scratchpad>` (nicht ins Repo bauen).
 - SQL lokal prüfen: PGlite im Scratchpad (pgcrypto per `sha256()`-Ersatz; `raise … using errcode` bringt PGlite zum Absturz).
 
-## Aktueller Stand (12.11.2026)
-- Uploads vom 10.11. + Rechnungs-Anbindung zusammengeführt; gemeinsames Rechnungs-Modul, feste Anschrift, PDF-Vorschau mit pdf.js. Website- und WerkDoc-PDF von RE-035 lokal pixelgleich geprüft.
-- Offen beim Nutzer: WerkDoc pushen; `supabase/werkdoc-rechnungen.sql` im WerkDoc-Supabase ausführen; danach Website-Function deployen. „Jahreszahl in Belegnummer“ an, Start 30, Kontoinhaber eintragen; Testrechnungen stornieren (nicht löschen).
+## Aktueller Stand (02.12.2026)
+- `main` = v75 (1-Tipp-Brücke Ausgabe → Kundenrechnung-Entwurf) + PR #9.
+- PR #9: Im Modul darf der Gruß bis 266 mm reichen (`GRUSS_MAX`) und rückt bei Platzmangel näher an den Text (mind. 5 mm), statt allein auf Seite 2 zu rutschen (passierte bei offenen Rechnungen mit GiroCode). Vorschlagstext „Hinweis auf Rechnungen“ ohne feste Garantiedauer (widersprach der Garantie je Position).
+- Website-Function `rechnung-senden` lädt das Modul von Commit **`51cc250`**, ist deployt und live. Vom Nutzer geprüft: offene Rechnung = 1 Seite.
+- Erledigt (sichtbar an RE-037/2026): Nummern mit Jahreszahl ab 030, Kontoinhaber eingetragen, Anbindung an die Website läuft.
+- Nutzer leert den Textbaustein „Hinweis auf Rechnungen“ in den Einstellungen. RE-037 behält ihn (Notiz ist nach Nummernvergabe geschützt).
+- PRs immer mit **Merge-Commit** mergen (nicht Squash), sonst verschwindet der Commit, auf den die Website zeigt.
