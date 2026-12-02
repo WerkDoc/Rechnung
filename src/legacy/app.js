@@ -122,7 +122,7 @@ export function startApp(){
     neutral:{l:"Neutral", d:"Logo mittig, Stammdaten rechts – wie die Website-Rechnungen"}
   };
   const TEXT_SUGGEST = {
-    textRechnung:"Auf verbaute Ersatzteile gewähren wir zusätzlich 6 Monate Garantie. Ihre gesetzlichen Gewährleistungsrechte bleiben davon unberührt. Ausgenommen von der Garantie sind Schäden durch Sturz, Feuchtigkeit oder Eingriffe Dritter.",
+    textRechnung:"Von der Garantie ausgenommen sind Schäden durch Sturz, Feuchtigkeit oder Eingriffe Dritter.",
     textAngebot:"Die Reparatur dauert in der Regel 1–2 Stunden. Müssen Ersatzteile bestellt werden, informieren wir Sie vorab über die Lieferzeit.",
     haftung:"Bitte sichern Sie Ihre Daten vor der Reparatur. Für Datenverlust haften wir nur bei Vorsatz oder grober Fahrlässigkeit. Bei Geräten mit Feuchtigkeits- oder Sturzschaden können während der Reparatur weitere, bereits angelegte Defekte sichtbar werden."
   };
