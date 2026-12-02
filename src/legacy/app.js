@@ -211,7 +211,7 @@ export function startApp(){
   const kunde = id => S.kunden.find(k=>k.id===id);
   const kName = id => kunde(id)?.name || "Ohne Kunde";
   const sumPos = p => (p||[]).reduce((a,x)=>a+(+x.menge||0)*(+x.preis||0),0);
-  const NR_DEF = { job:"JOB-", rechnung:"RE-", angebot:"AN-", kva:"KV-" };
+  const NR_DEF = { job:"JOB-", rechnung:"RE-", angebot:"AN-", kva:"KV-", test:"TE-" };
   const NR_KEY = { job:"preJob", rechnung:"preRe", angebot:"preAn", kva:"preKv" };
   function nrPrefix(kind, f=S.firma){ const v=f[NR_KEY[kind]]; return (v==null || String(v).trim()==="") ? NR_DEF[kind] : String(v).trim(); }
   const nrWithYear = (f=S.firma) => f.nrJahr !== false;
@@ -229,22 +229,29 @@ export function startApp(){
   const nextJobNrFor = f => freeNr("job", 1+Math.max(runNo(S.auftraege,-1), nrMax(S.auftraege,"job",f)), S.auftraege, f);
   const nextJobNr = () => nextJobNrFor(S.firma);
   const dTyp = r => r.typ || "rechnung";
+  // Testrechnungen: eigener Nummernkreis TE-001/2026, löschbar, zählen nirgends mit (Umsatz, Exporte, RE-Nummern).
+  // Anlegen nur im Konto TEST_KONTO (der Zähler in der Cloud prüft das zusätzlich).
+  const TEST_KONTO = "info@repair-mobile.de";
+  const isTest = r => !!r?.test && dTyp(r)==="rechnung";
+  const nrKind = r => isTest(r) ? "test" : dTyp(r);
+  const echteRe = r => dTyp(r)==="rechnung" && !isTest(r);
+  const testErlaubt = () => (CLOUD.user?.email||"").toLowerCase()===TEST_KONTO && cloudOn();
   // Erstellte Rechnungen (mit Nummer) sind gesperrt: nicht löschen, nicht ändern – korrigiert wird nur per Storno
-  const docLocked = r => dTyp(r)==="rechnung" && !!r.nr;
+  const docLocked = r => dTyp(r)==="rechnung" && !!r.nr && !isTest(r);
   const dKu = r => r.ku ?? r.kleinunternehmer ?? (r.mwst===0 && !!S.firma.kleinunternehmer);
   const dMwst = r => dKu(r) ? 0 : (r.mwst ?? 19);
   const dBrutto = r => r.brutto ?? true;
   // laufende Nummer, die als Nächstes dran ist (nur aus den Daten auf diesem Gerät)
   function nextSeq(typ, f=S.firma, y=new Date().getFullYear()){
-    const all=S.rechnungen.filter(r=>dTyp(r)===typ && r.nr), scope = nrWithYear(f) ? all.filter(r=>(r.datum||"").startsWith(String(y))) : all;
+    const all=S.rechnungen.filter(r=>nrKind(r)===typ && r.nr), scope = nrWithYear(f) ? all.filter(r=>(r.datum||"").startsWith(String(y))) : all;
     const used=Math.max(runNo(scope, y), nrMax(all, typ, f, y));
     const start = typ==="rechnung" && +f.reStartYear===y ? (+f.reStart||1)-1 : 0; return 1+Math.max(used,start); }
-  function nextNr(typ, f=S.firma){ const y=new Date().getFullYear(); return freeNr(typ, nextSeq(typ,f,y), S.rechnungen.filter(r=>dTyp(r)===typ && r.nr), f, y); }
-  const shownNr = r => r.nr || `${nrPrefix(dTyp(r))}···${nrSuffix(dTyp(r))}`;
+  function nextNr(typ, f=S.firma){ const y=new Date().getFullYear(); return freeNr(typ, nextSeq(typ,f,y), S.rechnungen.filter(r=>nrKind(r)===typ && r.nr), f, y); }
+  const shownNr = r => r.nr || `${nrPrefix(nrKind(r))}···${nrSuffix(nrKind(r))}`;
   // Belegnummer über den gemeinsamen Zähler in der Cloud vergeben – Laden und Website zählen dieselbe Reihe.
   // Ohne Cloud-Konto zählt nur dieses Gerät. Mit Cloud-Konto, aber ohne Netz: Fehler → Beleg bleibt Entwurf.
   async function reserveNr(typ){
-    const f=S.firma, y=new Date().getFullYear(), list=S.rechnungen.filter(r=>dTyp(r)===typ && r.nr);
+    const f=S.firma, y=new Date().getFullYear(), list=S.rechnungen.filter(r=>nrKind(r)===typ && r.nr);
     if(!cloudOn()) return nextNr(typ);
     if(navigator.onLine===false) throw new Error("offline");
     const c=await sbClient();
@@ -460,7 +467,7 @@ export function startApp(){
   /* ---------- Übersicht (Dashboard) ---------- */
   function vHome(){
     const t=today(), mon=t.slice(0,7), monName=MONTHS[+mon.slice(5)-1];
-    const invs=S.rechnungen.filter(r=>dTyp(r)==="rechnung");
+    const invs=S.rechnungen.filter(echteRe);
     const offen=invs.filter(r=>["offen","versendet","ueberfaellig"].includes(dStatus(r))), ueber=offen.filter(r=>dStatus(r)==="ueberfaellig");
     const offenSum=offen.reduce((x,r)=>x+calc(r).brutto,0);
     const umsatz=invs.filter(r=>r.nr && (r.datum||"").startsWith(mon) && !["entwurf","storniert"].includes(dStatus(r))).reduce((x,r)=>x+calc(r).brutto,0);
@@ -649,10 +656,11 @@ export function startApp(){
   }
 
   const LOCKICO='<i class="lk" title="Gesperrt – nicht löschbar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></i>';
+  const TESTB='<span class="testb">Test</span>';
   function docCard(r, noPick){
     const st=dStatus(r), t=dTyp(r);
     const inner = `${bdg(DOC_C[st]||"blue", t==="rechnung"?LU.doc:LU.clip)}
-      <span class="lmain"><b>${esc(kName(r.kundeId))}</b><small>${docLocked(r)?LOCKICO:""}${esc([shownNr(r), deDate(r.datum), t!=="rechnung"?TYP[t].l:"", r.geraet||""].filter(Boolean).join(" · "))}</small></span>
+      <span class="lmain"><b>${isTest(r)?TESTB:""}${esc(kName(r.kundeId))}</b><small>${docLocked(r)?LOCKICO:""}${esc([shownNr(r), deDate(r.datum), t!=="rechnung"?TYP[t].l:"", r.geraet||""].filter(Boolean).join(" · "))}</small></span>
       <span class="lend"><strong class="num">${eur(calc(r).brutto)}</strong><span class="pill s-${st}">${DST[st]}</span></span>`;
     if(!noPick && UI.sel?.kind==="rechnungen" && UI.view==="rechnungen") return pickWrap("rechnungen", r.id, inner);
     const row=`<button class="lrow" data-doc="${r.id}">${inner}${CHEV}</button>`;
@@ -665,13 +673,14 @@ export function startApp(){
     const seg = `<div class="seg seg3"><button data-seg="rechnungen" aria-pressed="${isR}">Rechnungen</button><button data-seg="angebote" aria-pressed="${UI.docSeg==="angebote"}">Angebote &amp; KVA</button><button data-seg="ausgaben" aria-pressed="${UI.docSeg==="ausgaben"}">Ausgaben</button></div>`;
     if(UI.docSeg==="ausgaben") return vAusgaben(seg);
     const all = S.rechnungen.filter(r => isR ? dTyp(r)==="rechnung" : dTyp(r)!=="rechnung").sort((a,b)=>(b.datum||"").localeCompare(a.datum||"") || (b.nr||"").localeCompare(a.nr||""));
+    const nT = r => !isTest(r), hatTests = isR && all.some(isTest);
     const F = isR
-      ? {alle:()=>true, entwurf:r=>dStatus(r)==="entwurf", offen:r=>["offen","versendet","ueberfaellig"].includes(dStatus(r)), bezahlt:r=>dStatus(r)==="bezahlt", storniert:r=>dStatus(r)==="storniert"}
+      ? {alle:nT, entwurf:r=>nT(r)&&dStatus(r)==="entwurf", offen:r=>nT(r)&&["offen","versendet","ueberfaellig"].includes(dStatus(r)), bezahlt:r=>nT(r)&&dStatus(r)==="bezahlt", storniert:r=>nT(r)&&dStatus(r)==="storniert", ...(hatTests?{test:isTest}:{})}
       : {alle:()=>true, entwurf:r=>dStatus(r)==="entwurf", offen:r=>["offen","versendet"].includes(dStatus(r)), akzeptiert:r=>dStatus(r)==="akzeptiert", abgelehnt:r=>dStatus(r)==="abgelehnt"};
     if(!F[UI.docFilter]) UI.docFilter="alle";
-    const labels = {alle:"Alle", entwurf:"Entwurf", offen:"Offen", bezahlt:"Bezahlt", storniert:"Storniert", akzeptiert:"Angenommen", abgelehnt:"Abgelehnt"};
+    const labels = {alle:"Alle", test:"Tests", entwurf:"Entwurf", offen:"Offen", bezahlt:"Bezahlt", storniert:"Storniert", akzeptiert:"Angenommen", abgelehnt:"Abgelehnt"};
     const chips = Object.keys(F).map(k=>`<button class="chip" data-df="${k}" aria-pressed="${UI.docFilter===k}">${labels[k]} (${all.filter(F[k]).length})</button>`).join("");
-    const sumOf = fn => all.filter(fn).reduce((s,r)=>s+calc(r).brutto,0);
+    const sumOf = fn => all.filter(r=>nT(r)&&fn(r)).reduce((s,r)=>s+calc(r).brutto,0);
     const tri = isR
       ? `<div class="tri"><div><small>Offen</small><b class="c-blue">${eur(sumOf(r=>["offen","versendet","ueberfaellig"].includes(dStatus(r))))}</b></div><div><small>Überfällig</small><b class="c-red">${eur(sumOf(r=>dStatus(r)==="ueberfaellig"))}</b></div><div><small>Bezahlt</small><b class="c-green">${eur(sumOf(r=>dStatus(r)==="bezahlt"))}</b></div></div>`
       : `<div class="tri"><div><small>Offen</small><b class="c-blue">${eur(sumOf(r=>["offen","versendet"].includes(dStatus(r))))}</b></div><div><small>Angenommen</small><b class="c-green">${eur(sumOf(r=>dStatus(r)==="akzeptiert"))}</b></div><div><small>Entwürfe</small><b>${all.filter(r=>dStatus(r)==="entwurf").length}</b></div></div>`;
@@ -680,7 +689,7 @@ export function startApp(){
       <div class="btnrow" style="justify-content:center"><button class="btn accent" data-act="newdoc">+ ${isR?"Rechnung":"Angebot"} erstellen</button>${isR?`<button class="btn ghost" data-act="importDocs">${ico.upl} Rechnungen importieren</button>`:""}</div></div>`;
     const qq = UI.q.trim().toLowerCase();
     const list = UI.selVis.rechnungen = all.filter(F[UI.docFilter]).filter(r => !qq || [kName(r.kundeId), r.nr, r.geraet, deDate(r.datum), ...(r.positionen||[]).map(p=>p.bez)].join(" ").toLowerCase().includes(qq));
-    let html = `${seg}<label class="search">${ico.search}<input id="q" type="search" placeholder="Kunde, Nummer, Gerät suchen…" value="${esc(UI.q)}"></label><div class="iobar"><span class="cnt">${all.length} ${isR?(all.length===1?"Rechnung":"Rechnungen"):(all.length===1?"Beleg":"Belege")}</span>${isR?`<button class="btn ghost sm" data-act="importDocs">${ico.upl} Import</button>`:""}<button class="btn ghost sm" data-act="exportDocs">${ico.dl} Export</button>${UI.sel?.kind==="rechnungen" ? `<button class="btn sm" data-act="selDone">Fertig</button>` : `<button class="btn ghost sm" data-act="selStart" data-kind="rechnungen">${ico.checkc} Auswählen</button>`}</div><div class="chips">${chips}</div>${tri}`, last=null;
+    let html = `${seg}<label class="search">${ico.search}<input id="q" type="search" placeholder="Kunde, Nummer, Gerät suchen…" value="${esc(UI.q)}"></label><div class="iobar"><span class="cnt">${all.filter(nT).length} ${isR?(all.filter(nT).length===1?"Rechnung":"Rechnungen"):(all.length===1?"Beleg":"Belege")}</span>${isR?`<button class="btn ghost sm" data-act="importDocs">${ico.upl} Import</button>`:""}<button class="btn ghost sm" data-act="exportDocs">${ico.dl} Export</button>${UI.sel?.kind==="rechnungen" ? `<button class="btn sm" data-act="selDone">Fertig</button>` : `<button class="btn ghost sm" data-act="selStart" data-kind="rechnungen">${ico.checkc} Auswählen</button>`}</div><div class="chips">${chips}</div>${tri}`, last=null;
     if(!list.length) return html + `<div class="empty">${emptyIcon("doc",1)}<p>Nichts in dieser Ansicht.</p></div>`;
     return html + groupedList(list, r=>r.datum||"", d=>d?longDate(d):"Ohne Datum", r=>docCard(r)) + selBar("rechnungen");
   }
@@ -717,7 +726,7 @@ export function startApp(){
     const teile=UI.selVis.teile=[...S.teile].sort((a,b)=>(a.bez||"").localeCompare(b.bez||"","de"));
     const theme=getTheme(), akz=ACCENTS[f.akzent]?f.akzent:"repair", lay=pdfLayout();
     const texteSet=["textRechnung","textAngebot","haftung"].filter(k=>(f[k]||"").trim()).length;
-    const invs=S.rechnungen.filter(r=>dTyp(r)==="rechnung" && r.nr && dStatus(r)!=="entwurf");
+    const invs=S.rechnungen.filter(r=>echteRe(r) && r.nr && dStatus(r)!=="entwurf");
     const years=[...new Set([String(new Date().getFullYear()), ...invs.map(r=>(r.datum||"").slice(0,4)).filter(Boolean), ...S.ausgaben.map(x=>(x.datum||"").slice(0,4)).filter(Boolean)])].sort().reverse();
     const csvCount=csvRows().length, ausCount=ausRowsFor(UI.csvYear + (UI.csvMonth ? "-"+UI.csvMonth : "")).length;
     const acc=(id,c,icon,title,meta,inner)=>`<div class="acc${UI.mopen===id?" open":""}" id="${id}"><button class="lrow" data-acc="${id}" aria-expanded="${UI.mopen===id}">${bdg(c,icon)}<span class="lmain"><b>${title}</b>${meta?`<small>${meta}</small>`:""}</span>${CHEV}</button><div class="accbody">${inner}</div></div>`;
@@ -1190,7 +1199,7 @@ function kundeMenu(id, row){
   $("#pscrim").onclick=()=>{ if(Date.now()-PK_OPEN<450) return; closePicker(); };
 
   function paperBox(r){
-    if(layOf(r)==="neutral") return pdfBox(r);
+    if(layOf(r)==="neutral" || isTest(r)) return pdfBox(r);   // Testrechnung: echtes PDF, damit das Wasserzeichen sichtbar ist
     return `<div class="pscale" data-zoomdoc><div class="pinner">${paperHtml(r)}</div></div>`; }
   // Layout „Neutral“: Die Vorschau ist das echte PDF (rechnungPdf.js), mit pdf.js gezeichnet – kein HTML-Nachbau.
   // So sieht man in WerkDoc exakt das Blatt, das auch als PDF rausgeht und das die Website verschickt.
@@ -1401,6 +1410,7 @@ function kundeMenu(id, row){
     if(k.neu){ d._kundeNeu=k.neu; d.kundeId=k.id; } else if(!k.err) d.kundeId=k.id; else d._kErr=k.err;
     d.auftragId=val("eAuftrag"); d.datum=val("eDatum")||today(); d.faellig=val("eFaellig"); d.leistung=val("eLeistung")||d.datum;
     d.geraet=val("eGeraet"); d.positionen=readPos();
+    if($("#eTest")) d.test=$("#eTest").checked; if(d.typ!=="rechnung" || !d.test) delete d.test;
     d.ku=$("#eKu").checked; d.mwst=d.ku?0:Math.max(0,parseNum(val("eMwst"))); d.rabatt=Math.max(0,Math.min(100,parseNum(val("eRabatt")))); d.brutto=$("#eBrutto").checked; d.notiz=$("#eNotiz").value.trim();
     return d;
   }
@@ -1414,7 +1424,8 @@ function kundeMenu(id, row){
       ${ek?`<div class="hint" id="eEkHint"><span><b>Aus Händlerbeleg:</b> ${esc(ekRefTxt(ek))}<br><small style="color:var(--muted)">Nur intern – steht nicht auf der Rechnung. ${d.nr?"":"Jetzt noch <b>Kunde</b> und <b>Verkaufspreis</b> eintragen, dann „Erstellen“."}</small>${ekAus?`<br><button type="button" class="linkbtn" id="eEkOpen">Händlerbeleg ansehen</button>`:""}</span></div>`:""}
       <div class="sec"><h4>${ico.doc}Dokumenttyp</h4>
         <div class="seg">${Object.entries(TYP).map(([k,v])=>`<button type="button" data-typ="${k}" aria-pressed="${d.typ===k}">${k==="kva"?"KVA":v.l}</button>`).join("")}</div>
-        ${d.typ==="kva"?`<p class="help">Kostenvoranschlag: unverbindliche Schätzung vor der Reparatur.</p>`:""}</div>
+        ${d.typ==="kva"?`<p class="help">Kostenvoranschlag: unverbindliche Schätzung vor der Reparatur.</p>`:""}
+        ${d.typ==="rechnung" && !d.nr && (testErlaubt() || d.test) ? `<div class="lineform"><span><b style="font-weight:600">Testrechnung</b><br><small style="color:var(--muted)">Nummer ${esc(fmtNr("test",1).replace("001","…"))}, „TESTRECHNUNG – ungültig“ auf dem PDF, kein GiroCode. Zählt nirgends mit und lässt sich löschen.</small></span><input type="checkbox" class="toggle" id="eTest" ${d.test?"checked":""}></div>`:""}</div>
       <div class="sec"><h4>${ico.card}Kunde &amp; Auftrag</h4>
         <span class="lbl">Kunde *</span>${kundeSelect(d.kundeId,"e")}
         <div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:6px"><span class="lbl">Verknüpfter Auftrag (optional)</span>
@@ -1474,7 +1485,7 @@ function kundeMenu(id, row){
       if(make){ if(!d.kundeId){ toast("Bitte einen Kunden wählen"); $("#eKunde").focus(); return; } if(!d.positionen.length){ toast("Bitte mindestens eine Position eintragen"); return; } }
       let nr="";
       if(make){ const b=$("#eMake"); if(b) b.disabled=true;
-        try{ nr=await reserveNr(d.typ); }
+        try{ nr=await reserveNr(nrKind(d)); }
         catch(e){ if(b) b.disabled=false; make=false; toast(navigator.onLine===false || /offline/.test(e?.message||"") ? "Keine Internetverbindung – die Nummer wird online vergeben. Als Entwurf gespeichert." : "Nummer konnte nicht vergeben werden – als Entwurf gespeichert. Bitte später erneut erstellen."); } }
       if(d._kundeNeu) save("kunden", d._kundeNeu);
       const kd=kunde(d.kundeId)||d._kundeNeu||{};
@@ -1483,11 +1494,11 @@ function kundeMenu(id, row){
         out.nr=nr; out.status="offen"; out.verlauf=[...(out.verlauf||[]), {t:nowStamp(), e:"Erstellt"}];
         // Anschrift + Kundennummer fest in den Beleg: ändert sich später nie mehr, auch wenn der Kunde umzieht
         out.empfaenger=empfaengerZeilen(kd); out.kundenNr=kundenNr(kd);
-        if(out.typ==="rechnung") for(const p of out.positionen) if(p.teilId){ const t=S.teile.find(x=>x.id===p.teilId); if(t && t.kategorie!=="Dienstleistung") save("teile",{...t,bestand:Math.max(0,(+t.bestand||0)-(+p.menge||0))}); }
-        if(out.ausDoc){ const src=S.rechnungen.find(x=>x.id===out.ausDoc); if(src && dStatus(src)!=="akzeptiert") save("rechnungen",{...src,status:"akzeptiert",verlauf:[...(src.verlauf||[]),{t:nowStamp(),e:`In Rechnung ${out.nr} übernommen`}]}); }
+        if(echteRe(out)) for(const p of out.positionen) if(p.teilId){ const t=S.teile.find(x=>x.id===p.teilId); if(t && t.kategorie!=="Dienstleistung") save("teile",{...t,bestand:Math.max(0,(+t.bestand||0)-(+p.menge||0))}); }
+        if(out.ausDoc && !isTest(out)){ const src=S.rechnungen.find(x=>x.id===out.ausDoc); if(src && dStatus(src)!=="akzeptiert") save("rechnungen",{...src,status:"akzeptiert",verlauf:[...(src.verlauf||[]),{t:nowStamp(),e:`In Rechnung ${out.nr} übernommen`}]}); }
       } else if(!out.verlauf.length) out.verlauf=[{t:nowStamp(), e:"Entwurf angelegt"}];
-      save("rechnungen", out); UI.view="rechnungen"; UI.docSeg = out.typ==="rechnung"?"rechnungen":"angebote"; UI.docFilter="alle";
-      toast(make?`${TYP[out.typ].l} ${out.nr} erstellt`:"Entwurf gespeichert");
+      save("rechnungen", out); UI.view="rechnungen"; UI.docSeg = out.typ==="rechnung"?"rechnungen":"angebote"; UI.docFilter=isTest(out)?"test":"alle";
+      toast(make?`${isTest(out)?"Testrechnung":TYP[out.typ].l} ${out.nr} erstellt`:"Entwurf gespeichert");
       openDoc(out.id);
     };
     $("#eDraft").onclick=()=>finish(false); $("#eMake").onclick=()=>finish(true);
@@ -1515,7 +1526,7 @@ function kundeMenu(id, row){
     const verlauf=[...(r.verlauf||[])].reverse();
     openSheet(`${T.l}<small>${esc(shownNr(r))}</small>`, `
       <div class="card" style="gap:10px">
-        <div class="row"><span class="pill s-${st}">${DST[st]}</span><span class="tag mono" style="font-size:12.5px">${docLocked(r)&&NEU()?`<span class="lockb">${LOCKICO}</span>`:""}${esc(shownNr(r))}</span></div>
+        <div class="row"><span class="pill s-${st}">${DST[st]}</span><span class="tag mono" style="font-size:12.5px">${isTest(r)?TESTB:""}${docLocked(r)&&NEU()?`<span class="lockb">${LOCKICO}</span>`:""}${esc(shownNr(r))}</span></div>
         <div class="big">${eur(c.brutto)}</div>
         <div class="meta"><span>${ico.cal}Erstellt: ${deDate(r.datum)}</span>${r.faellig?`<span>${ico.clock}${T.dateL}: ${deDate(r.faellig)}</span>`:""}${st==="bezahlt"&&r.bezahltAm?`<span style="color:var(--green)">${ico.check}bezahlt ${deDate(r.bezahltAm)}</span>`:""}</div>
         ${NEU() ? `<div class="pillrow"><button class="btn soft" id="dView">${ico.preview} Blatt ansehen</button><button class="btn" id="dPdfTop">${ico.share} PDF teilen</button></div>`
@@ -1544,7 +1555,7 @@ function kundeMenu(id, row){
         <div id="dThumb" style="margin-top:6px">${paperBox(r)}</div>
         <span style="color:var(--muted)">Zum Vergrößern auf das Blatt tippen.</span></div>
       ${docLocked(r) ? `<div class="hint"><span><b>Erstellte Rechnungen lassen sich nicht löschen.</b> Zum Korrigieren den Status „Storniert“ setzen und eine neue Rechnung erstellen – die stornierte bleibt zur Nachweisführung erhalten (10 Jahre).</span></div>`
-        : `<button class="btn danger" id="dDel">${st==="entwurf"?"Entwurf löschen":"Löschen"}</button>`}<div id="delConfirm"></div>
+        : `${isTest(r)&&r.nr?`<div class="hint"><span><b>Testrechnung</b> – ungültig, zählt nirgends mit und darf gelöscht werden.</span></div>`:""}<button class="btn danger" id="dDel">${st==="entwurf"?"Entwurf löschen":isTest(r)?"Testrechnung löschen":"Löschen"}</button>`}<div id="delConfirm"></div>
     `, null, "", { cancelLabel:"Zurück", foot: st==="entwurf"
         ? `<button class="btn accent wide" id="dMake">${T.make}</button>`
         : `<button class="btn ghost wide" id="dStatus">${ico.sync} Status ändern</button>` });
@@ -1685,7 +1696,7 @@ function kundeMenu(id, row){
       <div class="ph2">${addrBlock}${meta}</div>${title}${lay==="werkstatt"?devbox:""}${body(lay!=="werkstatt")}${foot}</div>`;
   }
   function sampleDoc(){
-    const real=[...S.rechnungen].filter(r=>dTyp(r)==="rechnung"&&r.nr).sort((a,b)=>(b.datum||"").localeCompare(a.datum||""))[0];
+    const real=[...S.rechnungen].filter(r=>echteRe(r)&&r.nr).sort((a,b)=>(b.datum||"").localeCompare(a.datum||""))[0];
     if(real) return {...real, websiteAuftrag:"", quelle:"", status:S.firma.stempel?"bezahlt":real.status, bezahltAm:real.bezahltAm||today()};   // Beispiel immer im eingestellten Layout
     return { typ:"rechnung", nr:fmtNr("rechnung",1), status:S.firma.stempel?"bezahlt":"offen", bezahltAm:today(), _kundeNeu:{name:"Max Mustermann (Beispiel)", strasse:"Hauptstraße 5", plz:"12345", ort:"Musterstadt"},
       geraet:"iPhone X – Ladebuchse", imei:"35 291611 482736 4", datum:today(), leistung:today(), faellig:addDays(today(),+(S.firma.ziel??14)), mwst:S.firma.kleinunternehmer?0:19, brutto:!S.firma.netto, rabatt:0, notiz:defaultNote("rechnung"),
@@ -1712,8 +1723,18 @@ function kundeMenu(id, row){
     return {...r, typ:dTyp(r), status:dStatus(r)==="ueberfaellig"?"offen":dStatus(r), ku:dKu(r), mwst:dMwst(r), brutto:dBrutto(r),
       empfaenger: r.empfaenger?.length ? r.empfaenger : empfaengerZeilen(k), kundenNr: r.kundenNr || kundenNr(k)};
   }
-  function neutralDaten(r){ return belegDaten(belegFuerPdf(r), {firma:S.firma, logo:docLogo(), schrift:PDF_SCHRIFT, qr:qrMatrix, nrAnzeige:shownNr(r)}); }
-  function buildPdfDoc(r){
+  function neutralDaten(r){ return belegDaten(belegFuerPdf(r), {firma:S.firma, logo:docLogo(), schrift:PDF_SCHRIFT, qr:isTest(r)?null:qrMatrix, nrAnzeige:shownNr(r)}); }
+  // Testrechnung: auf jeder Seite schräg „TESTRECHNUNG – ungültig“
+  function buildPdfDoc(r){ const doc=buildPdfDocRoh(r); if(isTest(r)) testStempel(doc); return doc; }
+  function testStempel(doc){
+    const n=doc.getNumberOfPages();
+    for(let i=1;i<=n;i++){ doc.setPage(i);
+      try{ doc.saveGraphicsState(); doc.setGState(new doc.GState({opacity:.16})); }catch(e){}
+      doc.setTextColor(200,30,30); doc.setFont("helvetica","bold"); doc.setFontSize(54); doc.text("TESTRECHNUNG",105,165,{align:"center",angle:35});
+      doc.setFontSize(26); doc.text("ungültig – nicht bezahlen",118,190,{align:"center",angle:35});
+      try{ doc.restoreGraphicsState(); }catch(e){} }
+    doc.setPage(n); return doc; }
+  function buildPdfDocRoh(r){
     const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
     const lay=layOf(r);
     if(lay==="neutral") return zeichneRechnung(doc, neutralDaten(r));   // ausschließlich das gemeinsame Modul – keine Zusätze
@@ -2052,7 +2073,7 @@ function kundeMenu(id, row){
   /* ---------- CSV für den Steuerberater ---------- */
   function csvRows(){
     const pre = UI.csvYear + (UI.csvMonth ? "-"+UI.csvMonth : "");
-    return S.rechnungen.filter(r=>dTyp(r)==="rechnung" && r.nr && dStatus(r)!=="entwurf" && (r.datum||"").startsWith(pre))
+    return S.rechnungen.filter(r=>echteRe(r) && r.nr && dStatus(r)!=="entwurf" && (r.datum||"").startsWith(pre))
       .sort((a,b)=>(a.datum||"").localeCompare(b.datum||"") || (a.nr||"").localeCompare(b.nr||""));
   }
   function exportCsv(){
@@ -2123,7 +2144,7 @@ function kundeMenu(id, row){
     return t.length>=8 ? t : "";
   }
   function readyText(a,k){
-    const inv=S.rechnungen.filter(r=>r.auftragId===a.id && dTyp(r)==="rechnung" && r.nr && dStatus(r)!=="storniert").sort((x,y)=>(y.datum||"").localeCompare(x.datum||""))[0];
+    const inv=S.rechnungen.filter(r=>r.auftragId===a.id && echteRe(r) && r.nr && dStatus(r)!=="storniert").sort((x,y)=>(y.datum||"").localeCompare(x.datum||""))[0];
     const sum = inv ? calc(inv).brutto : sumPos(a.positionen);
     const dev = (a.geraet||"Gerät").split(/\s[–-]\s/)[0].trim();
     return `Hallo ${k?.name||""}, Ihr ${dev} ist fertig repariert und liegt zur Abholung bereit!${sum?` Betrag: ${eur(sum)}.`:""} Viele Grüße, ${S.firma.name||"RepairMobile"}`.replace("Hallo ,","Hallo,");
@@ -3027,7 +3048,7 @@ function kundeMenu(id, row){
   }
   async function exportPaket(pre, withInvoices){
     if(!window.JSZip){ toast("ZIP-Erstellung nicht verfügbar"); return; }
-    const rows=ausRowsFor(pre); const inv=withInvoices ? S.rechnungen.filter(r=>dTyp(r)==="rechnung" && r.nr && dStatus(r)!=="entwurf" && (r.datum||"").startsWith(pre)).sort((a,b)=>(a.datum||"").localeCompare(b.datum||"")) : [];
+    const rows=ausRowsFor(pre); const inv=withInvoices ? S.rechnungen.filter(r=>echteRe(r) && r.nr && dStatus(r)!=="entwurf" && (r.datum||"").startsWith(pre)).sort((a,b)=>(a.datum||"").localeCompare(b.datum||"")) : [];
     if(!rows.length && !inv.length){ toast("Nichts in diesem Zeitraum"); return; }
     toast("Paket wird erstellt …");
     const zip=new window.JSZip(); let fehlt=0;
@@ -3729,7 +3750,7 @@ function kundeMenu(id, row){
       const rows=[...S.kunden].sort((a,b)=>(parseInt(kundenNr(a))||0)-(parseInt(kundenNr(b))||0));
       return { title:"Kontaktliste", file:"kontakte", rows,
         csvHead:["Kunden-Nr.","Name","Firma","Straße","PLZ","Ort","Land","Telefon","E-Mail","Aufträge","Umsatz brutto (EUR)"],
-        csvRow:k=>{ const inv=S.rechnungen.filter(r=>r.kundeId===k.id&&dTyp(r)==="rechnung"&&r.nr&&!["entwurf","storniert"].includes(dStatus(r)));
+        csvRow:k=>{ const inv=S.rechnungen.filter(r=>r.kundeId===k.id&&echteRe(r)&&r.nr&&!["entwurf","storniert"].includes(dStatus(r)));
           return [kundenNr(k),k.name,k.firma,k.strasse,k.plz,k.ort,k.land,k.tel,k.mail,S.auftraege.filter(a=>a.kundeId===k.id).length,(Math.round(inv.reduce((s,r)=>s+calc(r).brutto,0)*100)/100).toFixed(2).replace(".",",")]; },
         cols:[{h:"Knd.-Nr.",w:17,g:k=>kundenNr(k)},{h:"Name",w:45,g:k=>[k.name,k.firma&&k.firma!==k.name?k.firma:""].filter(Boolean).join("\n"),b:1},{h:"Ort",w:50,g:k=>[k.strasse,[k.land?landCode(k.land)+"-":"",k.plz?k.plz+" ":"",k.ort||""].join("").trim()].filter(Boolean).join("\n")},{h:"Telefon",w:27,g:k=>k.tel||""},{h:"E-Mail",w:31,g:k=>k.mail||""}] };
     }
@@ -3781,7 +3802,7 @@ function kundeMenu(id, row){
   function exportRows(){
     const pre = EX.year==="alle" ? "" : EX.year + (EX.month ? "-"+EX.month : "");
     const art = EX.fmt==="datev" ? "rechnungen" : EX.art;
-    return S.rechnungen.filter(r => (art==="rechnungen" ? dTyp(r)==="rechnung" : dTyp(r)!=="rechnung") && r.nr && dStatus(r)!=="entwurf"
+    return S.rechnungen.filter(r => !isTest(r) && (art==="rechnungen" ? dTyp(r)==="rechnung" : dTyp(r)!=="rechnung") && r.nr && dStatus(r)!=="entwurf"
         && (EX.fmt!=="datev" || dStatus(r)!=="storniert") && (r.datum||"").startsWith(pre))
       .sort((a,b)=>(a.datum||"").localeCompare(b.datum||"") || (a.nr||"").localeCompare(b.nr||"",undefined,{numeric:true}));
   }
@@ -3959,7 +3980,7 @@ function kundeMenu(id, row){
     const neu=recs.filter(r=>!exists(r)), dup=recs.length-neu.length;
     const newKunden=new Set(neu.filter(r=>r.kunde && !findK(r)).map(r=>normH(r.kunde))).size;
     const y=new Date().getFullYear(), seqMax=Math.max(0,...neu.filter(r=>r.datum.startsWith(String(y))).map(r=>seqNo(r.nr,y)));
-    const ownMax=nrMax(S.rechnungen.filter(d=>dTyp(d)==="rechnung"), "rechnung");
+    const ownMax=nrMax(S.rechnungen.filter(echteRe), "rechnung");
     const suggest = seqMax ? Math.max(seqMax, ownMax)+1 : 0;
     const sum=neu.reduce((s,r)=>s+r.brutto,0);
     const chips=IMPORT_FIELDS.rechnungen.filter(([k])=>map[k]!=null).map(([k,l])=>`<span class="mapchip"><b>${esc(l)}</b><span>← ${esc(rows[hi][map[k]])}</span></span>`).join("");

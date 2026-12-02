@@ -27,6 +27,7 @@ Diese Teile in `src/legacy/app.js` dürfen bei Layout-/Design-Umbauten nicht ver
 - **GiroCode:** `qrMatrix()` mit `qrcode-generator`; ob er erscheint, entscheidet `belegDaten` (nur offene Rechnungen mit Nummer). Firmenfeld **Kontoinhaber** (`cKInh`).
 - **Garantie-Muster:** Ersatzteil-Positionen bekommen „inkl. Ersatzteil, Einbau & Funktionstest · [Garantie]*“ + IMEI; Garantie aus Teil (`tGar`) → Firma (`cGar`) → `GARANTIE_STANDARD`; Fußnote unter der Tabelle.
 - **Gastmodus (v74):** Flag `wb-guest` → eigener Speicher `repairmobile-werkbank-gast` (`LS_KEY`), `sbClient()` wirft im Gastmodus, `authBoot()` läuft nicht. Gastdaten dürfen nie ins echte Konto (kein „adopt“) – beim Beenden/Registrieren `guestWipe()`.
+- **Testrechnungen (02.12.2026):** `isTest(r)` (Feld `test:true`, nur Typ Rechnung), eigener Nummernkreis `nrKind()` → „test“ → `TE-001/2026` (Cloud-Zähler `wb_naechste_nr('test',…)`, nur Konto `info@repair-mobile.de` = `TEST_KONTO`, `testErlaubt()`). Schalter `#eTest` im Editor. Nicht gesperrt (`docLocked`), löschbar; zählen nirgends mit (`echteRe` in Übersicht, CSV/DATEV, Exporte, RE-Nummernvergabe), Liste: eigener Filter „Tests“, Abzeichen `.testb`. PDF: `testStempel()` (Wasserzeichen) + kein GiroCode; Vorschau immer als echtes PDF. SQL: Schutz-Trigger lässt `test`-Rechnungen löschen, entfernt aber `test` aus echten Rechnungen; Website-Nummernvergabe ignoriert Tests.
 - CSS in `src/styles.css`: `@font-face "Open Sans RM"`, `.pdfprev`, `.pcard textarea.pd`.
 
 ## Gemeinsames Rechnungs-Modul (EINE Datei für WerkDoc und Website)
