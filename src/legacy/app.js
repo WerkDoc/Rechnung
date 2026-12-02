@@ -289,7 +289,7 @@ export function startApp(){
   /* ---------- UI state ---------- */
   const UI = { sel:null, selVis:{kunden:[],teile:[],rechnungen:[]}, view:"home", filter:"offen", q:"", calMonth:today().slice(0,7), calDay:today(), calZoom:"month", docSeg:"rechnungen", docFilter:"alle", ausMonth:today().slice(0,7), csvYear:String(new Date().getFullYear()), csvMonth:"" };
   const titles = {home:"Übersicht", auftraege:"Aufträge", kalender:"Kalender", rechnungen:"Rechnungen", kunden:"Kunden", mehr:"Einstellungen"};
-  const APP_VER="74";                                   // bei jeder Auslieferung hochzählen – steht unten in den Einstellungen
+  const APP_VER="75";                                   // bei jeder Auslieferung hochzählen – steht unten in den Einstellungen
   const TAB_ORDER=["home","auftraege","kalender","rechnungen","kunden"];   // Einstellungen: Zahnrad oben rechts
   const reducedMotion = () => { try{ return matchMedia("(prefers-reduced-motion: reduce)").matches; }catch(e){ return false; } };
   const EASE_OUT="cubic-bezier(.2,.8,.2,1)", EASE_IN="cubic-bezier(.4,0,1,1)";
@@ -1408,7 +1408,9 @@ function kundeMenu(id, row){
     const jobs=S.auftraege.filter(a=>!d.kundeId || a.kundeId===d.kundeId).sort((x,y)=>(y.created||"").localeCompare(x.created||""));
     const jOpts=jobs.map(a=>`<option value="${a.id}" ${d.auftragId===a.id?"selected":""}>#${esc(a.nr)} · ${esc(a.geraet)}</option>`).join("");
     const title = isEdit ? `${T.l} bearbeiten` : ({rechnung:"Neue Rechnung", angebot:"Neues Angebot", kva:"Neuer Kostenvoranschlag"})[d.typ];
+    const ek=d.ekRef, ekAus=d.ausgabeId ? S.ausgaben.find(a=>a.id===d.ausgabeId) : null;
     openSheet(title, `
+      ${ek?`<div class="hint" id="eEkHint"><span><b>Aus Händlerbeleg:</b> ${esc(ekRefTxt(ek))}<br><small style="color:var(--muted)">Nur intern – steht nicht auf der Rechnung. ${d.nr?"":"Jetzt noch <b>Kunde</b> und <b>Verkaufspreis</b> eintragen, dann „Erstellen“."}</small>${ekAus?`<br><button type="button" class="linkbtn" id="eEkOpen">Händlerbeleg ansehen</button>`:""}</span></div>`:""}
       <div class="sec"><h4>${ico.doc}Dokumenttyp</h4>
         <div class="seg">${Object.entries(TYP).map(([k,v])=>`<button type="button" data-typ="${k}" aria-pressed="${d.typ===k}">${k==="kva"?"KVA":v.l}</button>`).join("")}</div>
         ${d.typ==="kva"?`<p class="help">Kostenvoranschlag: unverbindliche Schätzung vor der Reparatur.</p>`:""}</div>
@@ -1488,6 +1490,13 @@ function kundeMenu(id, row){
       openDoc(out.id);
     };
     $("#eDraft").onclick=()=>finish(false); $("#eMake").onclick=()=>finish(true);
+    if(ek){ const eo=$("#eEkOpen"); if(eo) eo.onclick=()=>{ collectEditor(d); keepK(); if(!d.nr){ const out={...d}; delete out._kundeNeu; delete out._kErr; save("rechnungen", out); } openAusgabe(ekAus.id); };
+      // Preisfeld hervorheben, solange noch kein Verkaufspreis eingetragen ist
+      const pp=$$("#posRows .pcard .pp").find(i=>!(parseNum(i.value)>0));
+      if(pp){ const mark=()=>{ const on=!(parseNum(pp.value)>0); pp.style.boxShadow=on?"0 0 0 2px var(--accent)":""; pp.placeholder=on?"VK-Preis":"0,00"; };
+        mark(); pp.addEventListener("input", mark);
+        setTimeout(()=>{ if(!pp.isConnected) return; pp.closest(".pcard")?.scrollIntoView({block:"center", behavior:reducedMotion()?"auto":"smooth"});
+          pp.animate?.([{boxShadow:"0 0 0 2px var(--accent)"},{boxShadow:"0 0 0 7px transparent"},{boxShadow:"0 0 0 2px var(--accent)"}],{duration:900,iterations:2}); }, 380); } }
     const dd=$("#delDoc"); if(dd) dd.onclick=()=>confirmBox("Diesen Entwurf löschen?", ()=>{ remove("rechnungen",d.id); closeSheet(); toast("Entwurf gelöscht"); });
   }
   function sumLinesHtml(c){
@@ -1513,6 +1522,7 @@ function kundeMenu(id, row){
         ${st==="entwurf"?`<div class="btnrow"><button class="btn" id="dEdit" style="flex:1">Bearbeiten</button></div>`:""}
         ${t!=="rechnung" && st!=="entwurf" && st!=="abgelehnt"?`<button class="btn accent wide" id="dToInv">${ico.doc} In Rechnung umwandeln</button>`:""}
       </div>
+      ${r.ekRef?`<div class="hint"><span><b>Händlerbeleg (intern):</b> ${esc(ekRefTxt(r.ekRef))}${c.brutto>0?` · Differenz zum EK <b class="num">${eur(c.brutto-(+r.ekRef.brutto||0))}</b>`:""}${S.ausgaben.some(a=>a.id===r.ausgabeId)?` · <button type="button" class="linkbtn" id="dEkOpen">ansehen</button>`:""}</span></div>`:""}
       ${impHint}${missing?`<div class="hint"><span><b>Firmendaten fehlen.</b> Name und IBAN unter Einstellungen eintragen, dann stehen sie auf dem Blatt.</span></div>`:""}
       <div class="card"><h4>${ico.card}Kunde &amp; Auftrag</h4>
         <div class="row" style="padding:4px 0"><span style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:16.5px"><span style="color:var(--link);display:inline-flex;width:20px">${ico.user}</span>${esc(k?.name||"Ohne Kunde")}</span>${k?`<button class="linkbtn" id="dKunde">Kunde öffnen ${ico.right}</button>`:""}</div>
@@ -1555,6 +1565,7 @@ function kundeMenu(id, row){
       const subs = {offen:"Erstellt, noch nicht verschickt", versendet:"An den Kunden geschickt", bezahlt:"Geld ist eingegangen (heute)", storniert:"Rechnung ungültig, bleibt zur Nachweisführung erhalten", akzeptiert:"Kunde hat zugesagt", abgelehnt:"Kunde hat abgesagt"};
       openPicker("Status ändern", opts.filter(s=>s!==(r.status||"offen")).map(s=>({label:DST[s], sub:subs[s], pill:s, value:s})), o=>setDocStatus(r,o.value));
     };
+    const eko=$("#dEkOpen"); if(eko) eko.onclick=()=>openAusgabe(r.ausgabeId);
     const dl=$("#dDel"); if(dl) dl.onclick=()=>confirmBox(st==="entwurf"?"Diesen Entwurf löschen?":`${T.l} ${esc(r.nr)} wirklich löschen?`, ()=>{ remove("rechnungen",r.id); closeSheet(); toast("Gelöscht"); });
   }
   function setDocStatus(r, s, reopen=true){
@@ -2323,7 +2334,47 @@ function kundeMenu(id, row){
     const best=cand.reduce((a,b)=>b.s>a.s||(b.s===a.s&&b.i<a.i)?b:a);
     return {nr:best.v, sicher:best.s>=9};
   }
-  function ocrExtract(text, known=[], own=[]){ return { betrag:ocrAmount(text), datum:ocrDate(text), satz:ocrSatz(text), lieferant:ocrShop(text, known, own), nr:ocrInvoiceNr(text) }; }
+  function ocrExtract(text, known=[], own=[]){ return { betrag:ocrAmount(text), datum:ocrDate(text), satz:ocrSatz(text), lieferant:ocrShop(text, known, own), nr:ocrInvoiceNr(text), teile:teileAusText(text) }; }
+
+  /* ---------- v75: Ersatzteile & Gerätemodelle auf Händlerbelegen ---------- */
+  // Gerätemodell in einer Zeile finden, z. B. „Samsung Galaxy A56 5G“, „iPhone 13 Pro Max“, „Xiaomi Redmi Note 12“
+  const GER_ZUS = String.raw`(?:\s(?:Pro\s?Max|Pro|Plus|Max|Mini|mini|Ultra|Lite|FE|Edge|Neo|Note|5G|4G|\+|\(\d{4}\)|\d{1,3}[A-Za-z]{0,2}))`;
+  const GER_RX = new RegExp(String.raw`(?:Apple\s)?iPhone\s?(?:\d{1,2}|XS|XR|X|SE)${GER_ZUS}{0,3}|(?:Apple\s)?iPad(?:\s(?:Pro|Air|Mini|mini))?${GER_ZUS}{0,3}|(?:Samsung\s)?Galaxy\s(?:[A-Z]\d{1,3}[a-z]?|Note\s?\d{1,2}|Z\s?(?:Flip|Fold)\s?\d)${GER_ZUS}{0,3}|(?:Google\s)?Pixel\s\d{1,2}[a-z]?${GER_ZUS}{0,3}|(?:Xiaomi|Redmi|POCO|Huawei|Honor|OnePlus|Oppo|OPPO|Realme|Motorola|Moto|Nokia|Sony\sXperia|Xperia|Nothing\sPhone|Fairphone)\s[A-Za-z]{0,6}\s?\d{1,3}[A-Za-z]{0,3}${GER_ZUS}{0,3}`, "i");
+  const TEIL_RX = /(display|lcd|oled|screen|bildschirm|touch|digitizer|akku|batterie|battery|back\s?cover|backcover|rückseite|rückglas|back\s?glass|gehäuse|rahmen|housing|kamera|camera|linse|lens|ladebuchse|ladeport|charging\s?port|dock|flex|lautsprecher|speaker|hörmuschel|earpiece|mikrofon|taptic|vibration|face\s?id|home\s?button|sim[\s-]?(?:tray|halter)|antenne|platine|board|knopf|button)/i;
+  function teilGeraet(bez){
+    const t=String(bez||"").replace(/\s+/g," ").trim(); if(!t) return null;
+    const m=t.match(GER_RX); const geraet=m?m[0].trim().replace(/\s*\+\s*$/,"+"):"";
+    let teil=m ? (t.slice(0,m.index)+" "+t.slice(m.index+m[0].length)) : t;
+    teil=teil.replace(/\b(für|for|passend\s+für|kompatibel\s+mit|compatible\s+with)\b\s*$/i,"").replace(/\(\s*\)/g,"").replace(/\s+/g," ").replace(/^[\s,;:\-–/|]+|[\s,;:\-–/|]+$/g,"").trim();
+    teil=teil.replace(/\b(für|for)\s*$/i,"").trim();
+    if(!teil && !geraet) return null;
+    return { teil:(teil||"Ersatzteil").slice(0,70), geraet:geraet.slice(0,50) };
+  }
+  // Positionszeilen eines OCR-Texts: nur Zeilen mit Ersatzteil-Wort UND Gerätemodell
+  function teileAusText(text){
+    const out=[];
+    for(let line of String(text||"").split("\n")){
+      line=line.replace(/\s+/g," ").trim(); if(line.length<6 || !TEIL_RX.test(line) || !GER_RX.test(line)) continue;
+      line=line.replace(/^\s*(?:\d{1,3}\s?(?:x|stk\.?|st\.?)?\s+)?(?:[A-Z0-9][A-Z0-9\-_.]{4,}\s+)?/i,"")            // Menge / Artikel-Nr. vorne
+               .replace(/(?:\s+\d{1,3}(?:[.,]\d{1,2})?\s?(?:x|stk\.?)?)?(?:\s+-?\d{1,5}[.,]\d{2}\s?(?:€|eur)?){1,3}\s*(?:[A-C]|\d{1,2}\s?%)?\s*$/i,"");   // Preise hinten
+      const tg=teilGeraet(line); if(tg && tg.geraet) out.push(tg);
+    }
+    return teileNorm(out);
+  }
+  function teileNorm(list){
+    const seen=new Set(), out=[];
+    for(const x of (Array.isArray(list)?list:[])){
+      let teil=String(x?.teil??x?.bez??x?.bezeichnung??"").replace(/\s+/g," ").trim(), geraet=String(x?.geraet??x?.modell??x?.geraetemodell??"").replace(/\s+/g," ").trim();
+      if(/^(null|unbekannt|unknown|none|n\/?a|-+)$/i.test(teil)) teil=""; if(/^(null|unbekannt|unknown|none|n\/?a|-+)$/i.test(geraet)) geraet="";
+      if(teil && !geraet){ const tg=teilGeraet(teil); if(tg?.geraet){ teil=tg.teil; geraet=tg.geraet; } }
+      else if(teil && geraet && teil.toLowerCase().includes(geraet.toLowerCase())) teil=teil.replace(new RegExp(geraet.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"i"),"").replace(/\b(für|for)\s*$/i,"").replace(/\s+/g," ").replace(/^[\s,;:\-–]+|[\s,;:\-–]+$/g,"").trim()||"Ersatzteil";
+      if(!teil && !geraet) continue;
+      const k=(teil+"|"+geraet).toLowerCase(); if(seen.has(k)) continue; seen.add(k);
+      out.push({ teil:teil.slice(0,70), geraet:geraet.slice(0,50) }); if(out.length>=8) break;
+    }
+    return out;
+  }
+  const teilTxt = t => [t.teil, t.geraet].filter(Boolean).join(" ");
 
   /* ---------- KI-Belegerkennung: Google Gemini (Vision) ---------- */
   // gemini-1.5-flash (abgeschaltet 29.09.2025) und gemini-2.0-flash (abgeschaltet 01.06.2026) gibt es nicht mehr.
@@ -2338,7 +2389,7 @@ function kundeMenu(id, row){
 
   AUSGABE (STRIKT)
   - Antworte AUSSCHLIESSLICH mit dem puren JSON-Objekt – kein Markdown, keine Codeblöcke, kein Text davor oder danach.
-  - Format: {"haendler": "…", "datum": "DD.MM.YYYY", "rechnungsnr": "…", "brutto": 0.00, "mwst_prozent": 19, "notiz": "…", "kategorie": "…"}
+  - Format: {"haendler": "…", "datum": "DD.MM.YYYY", "rechnungsnr": "…", "brutto": 0.00, "mwst_prozent": 19, "notiz": "…", "kategorie": "…", "teile": [{"teil": "…", "geraet": "…"}]}
   - Grundsatz: Lieber leer als geraten. Ist ein Textfeld nicht sicher erkennbar, gib "" zurück. Ist "brutto" nicht sicher bestimmbar, gib null zurück.
 
   1. BRUTTO = TATSÄCHLICH GEZAHLTER ENDBETRAG
@@ -2383,10 +2434,16 @@ function kundeMenu(id, row){
   - notiz: sehr kurze Zusammenfassung auf Deutsch, was gekauft wurde (max. 80 Zeichen, Stichworte mit Komma, Gerätemodelle kurz), z. B. "Display für S22, Lötflussmittel". Keine Preise. Unklar → "".
   - kategorie: genau einer dieser Werte: ${AKAT.map(k=>`"${k}"`).join(", ")}. Handy-/Tablet-Ersatzteile, Akkus, Displays, Gehäuse = "Ersatzteile"; Schraubendreher, Lötstation, Messgeräte = "Werkzeug"; Versand, Porto, Paket = "Porto/Versand"; Lötzinn, Flussmittel, Kleber, Reinigung, Schutzfolien = "Verbrauchsmaterial"; Papier, Drucker, Software, Abos = "Büro & Software".
 
+  8. ERSATZTEILE & GERÄTEMODELLE ("teile")
+  - Für jede gekaufte Ersatzteil-Position (Display, Akku, Backcover, Kamera, Ladebuchse, Flexkabel …) ein Objekt: "teil" = Art des Teils inkl. Qualitäts-/Varianten-Angabe wie auf dem Beleg, aber OHNE Gerätemodell, Artikelnummer, Menge und Preis (z. B. "Display (Original)", "Akku", "Backcover Schwarz"); "geraet" = vollständiges Gerätemodell mit Hersteller (z. B. "Samsung Galaxy A56 5G", "Apple iPhone 13 Pro").
+  - Beispiel: "Display (Original) Samsung Galaxy A56 5G, 1 Stk, 89,90 €" → {"teil": "Display (Original)", "geraet": "Samsung Galaxy A56 5G"}.
+  - Werkzeug, Verbrauchsmaterial, Versand und Rabattzeilen gehören NICHT in "teile". Keine Ersatzteile auf dem Beleg → [].
+  - Höchstens 8 Einträge. Gerät nicht erkennbar → "geraet": "".
+
   Prüfe vor der Antwort still: Ist "brutto" wirklich der Endbetrag und mathematisch plausibel? Ist "haendler" der Aussteller und nicht der Empfänger? Ist "rechnungsnr" wirklich eine Rechnungs-/Belegnummer? Liegt "datum" nicht in der Zukunft?`;
   }
   function geminiPrompt(){
-    return `Analysiere diesen Beleg/diese Rechnung nach den Regeln und antworte AUSSCHLIESSLICH mit dem gültigen JSON-Objekt ohne Markdown-Codeblocks: {"haendler": "Name des Verkäufers/Shops", "datum": "DD.MM.YYYY", "rechnungsnr": "Rechnungsnummer", "brutto": 0.00, "mwst_prozent": 19, "notiz": "Kurzbeschreibung der gekauften Artikel", "kategorie": "Ersatzteile"}`;
+    return `Analysiere diesen Beleg/diese Rechnung nach den Regeln und antworte AUSSCHLIESSLICH mit dem gültigen JSON-Objekt ohne Markdown-Codeblocks: {"haendler": "Name des Verkäufers/Shops", "datum": "DD.MM.YYYY", "rechnungsnr": "Rechnungsnummer", "brutto": 0.00, "mwst_prozent": 19, "notiz": "Kurzbeschreibung der gekauften Artikel", "kategorie": "Ersatzteile", "teile": [{"teil": "Display (Original)", "geraet": "Samsung Galaxy A56 5G"}]}`;
   }
 
   async function geminiImageData(beleg){
@@ -2473,7 +2530,8 @@ function kundeMenu(id, row){
     if(json) Object.assign(body.generationConfig, { responseMimeType:"application/json", responseSchema:{ type:"OBJECT", properties:{
       haendler:{type:"STRING", nullable:true}, datum:{type:"STRING", nullable:true}, rechnungsnr:{type:"STRING", nullable:true},
       brutto:{type:"NUMBER", nullable:true}, mwst_prozent:{type:"NUMBER", nullable:true},
-      notiz:{type:"STRING", nullable:true}, kategorie:{type:"STRING", nullable:true, enum:AKAT} } } });
+      notiz:{type:"STRING", nullable:true}, kategorie:{type:"STRING", nullable:true, enum:AKAT},
+      teile:{type:"ARRAY", nullable:true, items:{type:"OBJECT", properties:{ teil:{type:"STRING", nullable:true}, geraet:{type:"STRING", nullable:true} }}} } } });
     // Schneller antworten: Denkphase klein halten (wird bei Ablehnung automatisch weggelassen)
     // Belege: etwas Denkzeit für die Plausibilitäts-Rechnung; Verbindungstest: so schnell wie möglich
     if(thinking){ if(/2\.5-flash/.test(model)) body.generationConfig.thinkingConfig={thinkingBudget: system ? 1024 : 0};
@@ -2540,8 +2598,9 @@ function kundeMenu(id, row){
     const nr=str(o.rechnungsnr).replace(/^(nr\.?|no\.?|#)\s*/i,"");
     let notiz=str(o.notiz).replace(/\s+/g," "); if(notiz.length>120) notiz=notiz.slice(0,117).replace(/[,\s]+\S*$/,"")+" …";
     const kat=geminiKat(str(o.kategorie));
+    let teile=teileNorm(o.teile); if(!teile.length && notiz) teile=teileNorm(notiz.split(/\s*[,;]\s*/).map(z=>teilGeraet(z)).filter(z=>z?.geraet && TEIL_RX.test(z.teil)));
     return { betrag: br!=null?{v:br, sicher:true}:null, datum: iso?{iso, sicher:true}:null, lieferant: h?{name:h.slice(0,60), sicher:true, quelle:"ki"}:null,
-             nr: nr?{nr:nr.slice(0,40), sicher:true}:null, satz:p, notiz: notiz||null, kategorie: kat };
+             nr: nr?{nr:nr.slice(0,40), sicher:true}:null, satz:p, notiz: notiz||null, kategorie: kat, teile };
   }
   const KAT_SYN = {"versand":"Porto/Versand","versandkosten":"Porto/Versand","porto":"Porto/Versand","paket":"Porto/Versand","büromaterial":"Büro & Software","buero":"Büro & Software","büro":"Büro & Software","software":"Büro & Software","material":"Verbrauchsmaterial","verbrauch":"Verbrauchsmaterial","teile":"Ersatzteile","ersatzteil":"Ersatzteile","werkzeuge":"Werkzeug","miete":"Miete & Nebenkosten","auto":"Fahrzeug","kfz":"Fahrzeug","tanken":"Fahrzeug","marketing":"Werbung","werbung":"Werbung"};
   function geminiKat(v){ if(!v) return null; const l=v.toLowerCase().trim();
@@ -2724,14 +2783,21 @@ function kundeMenu(id, row){
         <div class="field stack"><label for="aNotiz">Notiz</label><input id="aNotiz" placeholder="optional, z. B. Display für Kundengerät" value="${esc(d.notiz)}"></div>
       </div>
       <p class="help">Mit einem Auftrag verknüpft, erscheinen die Kosten im Auftrag unter „Material &amp; Einkäufe“.</p></div>
+      <div class="group"><span class="glabel">Ersatzteile &amp; Geräte auf dem Beleg</span><div class="box" id="aTeile"></div>
+        <button type="button" class="btn ghost sm" id="aTeilAdd" style="align-self:flex-start;margin-top:8px">${ico.plus} Ersatzteil</button>
+        <button type="button" class="btn accent wide" id="aToRe" style="margin-top:10px">→ Kundenrechnung</button>
+        <p class="help" id="aToReHelp">Legt einen Rechnungs-Entwurf <b>ohne Nummer</b> mit Ersatzteil und Gerät an. Du trägst nur noch Kunde und Verkaufspreis ein – die Rechnungsnummer kommt erst beim „Erstellen“.</p></div>
       ${x?`<button class="btn danger" id="aDel">Ausgabe löschen</button><div id="delConfirm"></div>`:""}`,
-      () => {
+      () => doSave()!==false, x?"Sichern":"Speichern");
+    function doSave(){
         const brutto=parseNum(val("aBrutto")), lieferant=val("aLief");
         dupCheck(); if(dupHit && !dupOk){ const b=$("#aDup"); b.classList.remove("shake"); void b.offsetWidth; b.classList.add("shake"); b.scrollIntoView({block:"center", behavior:"smooth"});
           toast("Möglicherweise doppelt – bitte bestätigen oder abbrechen"); return false; }
         if(!lieferant){ toast("Bitte Lieferant / Händler eintragen"); $("#aLief").focus(); return false; }
         if(!(brutto>0)){ toast("Bitte den Bruttobetrag eintragen"); $("#aBrutto").focus(); return false; }
-        const o={...d, lieferant, belegNr:val("aNr"), datum:val("aDatum")||today(), brutto:r2(brutto), satz:+d.satz, kategorie:val("aKat"), auftragId:val("aJob"), notiz:val("aNotiz")};
+        const o={...d, lieferant, belegNr:val("aNr"), datum:val("aDatum")||today(), brutto:r2(brutto), satz:+d.satz, kategorie:val("aKat"), auftragId:val("aJob"), notiz:val("aNotiz"), teile:readTeile()};
+        if(!o.teile.length) delete o.teile;
+        const cur=S.ausgaben.find(a=>a.id===o.id); if(cur?.rechnungId) o.rechnungId=cur.rechnungId;
         if(beleg && ocrText) o.ocrText=ocrText; else if(!beleg) delete o.ocrText;
         if(belegChanged){
           if(beleg){ o.bild=true; o.bildTyp=beleg.typ; o.bildName=beleg.name; o.bildLokal = mode==="db" && beleg.data.length>DB_IMG_MAX; }
@@ -2741,14 +2807,27 @@ function kundeMenu(id, row){
         if(belegChanged){ if(beleg) BILD.put(o.id, beleg).then(ok=>{ if(!ok && mode==="db") toast("Beleg nur auf diesem Gerät gespeichert"); }); else if(x?.bild) BILD.del(o.id); }
         UI.ausMonth=o.datum.slice(0,7);
         toast(x?"Ausgabe gespeichert":`Ausgabe erfasst: ${eur(o.brutto)}`);
-      }, x?"Sichern":"Speichern");
+        return o;
+    }
+    // Ersatzteile & Geräte (aus KI/OCR oder von Hand)
+    let teile=(d.teile||[]).map(t=>({...t}));
+    const teilRow=(t,i)=>`<div class="field stack" data-ti="${i}" style="gap:6px"><label style="display:flex;justify-content:space-between;align-items:center">Ersatzteil ${i+1}<button type="button" class="linkbtn" data-tx aria-label="Ersatzteil ${i+1} entfernen">Entfernen</button></label><input data-tf="teil" placeholder="Teil, z. B. Display (Original)" value="${esc(t.teil||"")}" style="text-align:left" aria-label="Ersatzteil"><input data-tf="geraet" placeholder="Gerät, z. B. Samsung Galaxy A56 5G" value="${esc(t.geraet||"")}" style="text-align:left" aria-label="Gerätemodell"></div>`;
+    const drawTeile=()=>{ const box=$("#aTeile"); if(!box) return; box.innerHTML = teile.length ? teile.map(teilRow).join("") : `<div class="field"><small style="color:var(--muted)">Keine erkannt – beim Auslesen werden Ersatzteil und Gerätemodell automatisch übernommen.</small></div>`; };
+    function readTeile(){ return teileNorm(teile); }
+    drawTeile();
+    $("#aTeile").addEventListener("input", e=>{ const f=e.target.dataset.tf, row=e.target.closest("[data-ti]"); if(!f||!row) return; teile[+row.dataset.ti][f]=e.target.value.trim(); touched.add("aTeile"); });
+    $("#aTeile").addEventListener("click", e=>{ const b=e.target.closest("[data-tx]"); if(!b) return; teile.splice(+b.closest("[data-ti]").dataset.ti,1); touched.add("aTeile"); drawTeile(); });
+    $("#aTeilAdd").onclick=()=>{ teile.push({teil:"", geraet:""}); touched.add("aTeile"); drawTeile(); $("#aTeile [data-ti]:last-child input")?.focus(); };
+    const reBtn=()=>{ const b=$("#aToRe"); if(!b) return; const re=ausRechnung(S.ausgaben.find(a=>a.id===d.id)); b.textContent = re ? `→ Kundenrechnung ${re.nr||"(Entwurf)"}` : "→ Kundenrechnung"; };
+    reBtn();
+    $("#aToRe").onclick=()=>{ const o=doSave(); if(!o) return; ausgabeZuRechnung(o); };
     const split=()=>{ const c=aCalc({brutto:parseNum(val("aBrutto")), satz:d.satz});
       $("#aSplit").innerHTML = c.p ? `<span>Netto <b class="num">${eur(c.netto)}</b></span><span>${S.firma.kleinunternehmer?"darin MwSt.":"Vorsteuer"} <b class="num">${eur(c.vst)}</b></span>` : `<span>Ohne MwSt. – z. B. Porto, Privatverkauf, Kleinunternehmer</span>`; };
     split(); $("#aBrutto").oninput=split;
     const touched=new Set(); let ocrTok=0, ocrText=x?.ocrText||"";
     let dupHit=null, dupOk=false; const saveLbl = x?"Sichern":"Speichern";
     const dupCheck=()=>{ const box=$("#aDup"); if(!box) return;
-      const f=findDupAusgabe({lieferant:val("aLief"), datum:val("aDatum"), nr:val("aNr"), brutto:parseNum(val("aBrutto"))}, x?.id);
+      const f=findDupAusgabe({lieferant:val("aLief"), datum:val("aDatum"), nr:val("aNr"), brutto:parseNum(val("aBrutto"))}, d.id);   // d.id: nach „→ Kundenrechnung“ ist die neue Ausgabe schon gespeichert
       if(!f){ dupHit=null; dupOk=false; box.hidden=true; box.innerHTML=""; }
       else { if(dupHit?.id!==f.hit.id) dupOk=false; dupHit=f.hit; const h=f.hit;
         box.hidden=false;
@@ -2800,6 +2879,7 @@ function kundeMenu(id, row){
       if(r.satz!=null && !touched.has("aSatz")){ setSatz(r.satz); mark("aSatz","ocrok"); got.push(`${r.satz} % MwSt.`); }
       if(r.kategorie && !touched.has("aKat")){ $("#aKat").value=r.kategorie; mark("aKat","ocrok"); got.push(esc(r.kategorie)); }
       if(r.notiz && !touched.has("aNotiz") && !val("aNotiz")){ $("#aNotiz").value=r.notiz; mark("aNotiz","ocrok"); got.push(`„${esc(r.notiz)}“`); }
+      if(r.teile?.length && !touched.has("aTeile") && !teile.some(t=>t.teil||t.geraet)){ teile=r.teile.map(t=>({...t})); drawTeile(); got.push(`🔧 ${r.teile.map(t=>esc(teilTxt(t))).join(", ")}`); }
       split(); dupCheck();
       const fehlt=[!r.betrag&&"Betrag", !r.datum&&"Datum"].filter(Boolean);
       const ok=got.length>0, ki=quelle==="ki";
@@ -2821,6 +2901,43 @@ function kundeMenu(id, row){
     if(x?.bild && !belegChanged){ $("#aPrev").innerHTML=`<div class="bslot loading">${ico.doc}<small>Beleg wird geladen …</small></div>`;
       BILD.get(x.id).then(b=>{ if(!$("#aPrev") || belegChanged) return; beleg=b; if(!b) $("#aPrev").innerHTML=`<div class="bslot">${ico.doc}<b>Beleg nicht auf diesem Gerät</b><small>${x.bildLokal?"Er wurde auf einem anderen Gerät erfasst (zu groß für die Synchronisierung).":"Er konnte nicht geladen werden."}</small></div>`; else { bindPrev(); ocrIdle(b); } }); }
     const del=$("#aDel"); if(del) del.onclick=()=>confirmBox(`Ausgabe von ${esc(x.lieferant)} über ${eur(x.brutto)} löschen?`, ()=>{ remove("ausgaben",x.id); if(x.bild) BILD.del(x.id); closeSheet(); toast("Ausgabe gelöscht"); });
+  }
+
+  /* ---------- v75: 1-Tipp-Brücke Ausgabe → Kundenrechnung-Entwurf ----------
+     Legt nur einen ENTWURF ohne Nummer an. Die Rechnungsnummer vergibt wie immer erst „Erstellen“ im Editor (finish → reserveNr → wb_naechste_nr). */
+  const ausRechnung = x => x?.rechnungId ? S.rechnungen.find(r=>r.id===x.rechnungId) || null : null;
+  const ekRefOf = x => ({ lieferant:x.lieferant||"", belegNr:x.belegNr||"", datum:x.datum||"", brutto:r2(+x.brutto||0) });
+  const ekRefTxt = e => [e.lieferant, e.belegNr?`Nr. ${e.belegNr}`:"", e.datum?deDate(e.datum):"", `EK ${eur(e.brutto)} brutto`].filter(Boolean).join(" · ");
+  function ausgabeZuRechnung(x){
+    if(!x) return;
+    const re=ausRechnung(x);
+    const neu=()=>{ const t=(x.teile||[]).filter(z=>z.teil||z.geraet);
+      if(t.length>1) return openPicker("Welches Ersatzteil?", [...t.map((z,i)=>({label:z.teil||"Ersatzteil", sub:z.geraet||"Gerät nicht erkannt", i})), {label:"Alle Ersatzteile", sub:`${t.length} Positionen in einer Rechnung`, i:-1}],
+        o=>rechnungsEntwurfAus(x, o.i<0 ? t : [t[o.i]]));
+      rechnungsEntwurfAus(x, t); };
+    if(!re) return neu();
+    openPicker("Kundenrechnung", [
+      {label:`${re.nr?`Rechnung ${re.nr}`:"Entwurf"} öffnen`, sub:"Schon mit diesem Händlerbeleg verknüpft", k:"open"},
+      {label:"Weitere Kundenrechnung anlegen", sub:"Neuer Entwurf ohne Nummer", k:"neu"}],
+      o=>{ if(o.k==="neu") return neu(); if(dStatus(re)==="entwurf") openDocEditor({id:re.id}); else openDoc(re.id); });
+  }
+  function rechnungsEntwurfAus(x, teile){
+    const d=newDocFrom({typ:"rechnung"});
+    const job=x.auftragId ? S.auftraege.find(a=>a.id===x.auftragId) : null;
+    if(job) Object.assign(d, {auftragId:job.id, kundeId:job.kundeId||"", imei:job.imei||"", leistung:job.erledigt||d.leistung});
+    const gar=String(S.firma.garantie||"").trim() || "12 Monate Garantie auf das Ersatzteil";
+    const list=teile.length ? teile : [{teil:"", geraet:""}];
+    d.geraet = list.find(t=>t.geraet)?.geraet || job?.geraet || "";
+    d.positionen = list.map(t=>({ bez:`${[t.teil||"Ersatzteil", t.geraet].filter(Boolean).join(" ")} (Festpreis)`,
+      text:`inkl. Ersatzteil, Einbau & Funktionstest. ${gar.replace(/\*+$/,"")}*`, menge:1, einheit:"Stk.", preis:0 }));
+    // interne Verknüpfung zum Händlerbeleg (EK-Referenz) – steht NICHT auf dem Blatt
+    d.ausgabeId=x.id; d.ekRef=ekRefOf(x);
+    d.verlauf=[{t:nowStamp(), e:`Entwurf aus Händlerbeleg angelegt (${ekRefTxt(d.ekRef)})`}];
+    save("rechnungen", d);
+    save("ausgaben", {...x, rechnungId:d.id});
+    UI.view="rechnungen"; UI.docSeg="rechnungen"; UI.docFilter="alle";
+    toast("Entwurf angelegt – Kunde und Verkaufspreis eintragen");
+    renderEditor(JSON.parse(JSON.stringify(d)), true);
   }
 
   function ausCard(x){
@@ -2961,6 +3078,7 @@ function kundeMenu(id, row){
         <label><span>MwSt.</span><select data-bf="satz">${SAETZE.map(p=>`<option value="${p}" ${+d.satz===p?"selected":""}>${p} %</option>`).join("")}</select></label>
         <label class="wide"><span>Kategorie</span><select data-bf="kategorie">${AKAT.map(k=>`<option ${d.kategorie===k?"selected":""}>${k}</option>`).join("")}</select></label>
         <label class="wide"><span>Notiz</span><input data-bf="notiz" value="${esc(d.notiz)}" placeholder="optional"></label>
+        ${d.teile?.length?`<small class="wide" style="grid-column:1/-1;color:var(--muted)">🔧 ${d.teile.map(t=>esc(teilTxt(t))).join(" · ")}</small>`:""}
       </div>${dup?`<div class="bwarn">⚠︎ ${dup}</div>`:""}${r.msg?`<div class="bmsg">${esc(r.msg)}</div>`:""}`:""}
     </div>`;
   }
@@ -2979,7 +3097,7 @@ function kundeMenu(id, row){
     const note=$("#btNote"); if(note){ note.hidden=!BT.kiNote; note.textContent=BT.kiNote||""; }
   }
   function btFrom(res, check){
-    const d={ lieferant:res.lieferant?.name||"", datum:res.datum?.iso||today(), nr:res.nr?.nr||"", brutto:res.betrag?.v||0, satz:res.satz??19, kategorie:res.kategorie||"", notiz:res.notiz||"" };
+    const d={ lieferant:res.lieferant?.name||"", datum:res.datum?.iso||today(), nr:res.nr?.nr||"", brutto:res.betrag?.v||0, satz:res.satz??19, kategorie:res.kategorie||"", notiz:res.notiz||"", teile:teileNorm(res.teile) };
     if(!res.betrag || !res.betrag.sicher) check.add("brutto"); if(!res.datum || !res.datum.sicher) check.add("datum");
     if(!res.lieferant || !res.lieferant.sicher) check.add("lieferant"); if(res.nr && !res.nr.sicher) check.add("nr");
     return d;
@@ -3057,6 +3175,7 @@ function kundeMenu(id, row){
     const now=nowStamp(), out=[];
     sel.forEach((r,k)=>{ const id=uid()+k; const d=r.d;
       const o={ id, datum:d.datum||today(), lieferant:d.lieferant, belegNr:d.nr||"", brutto:r2(d.brutto), satz:+d.satz, kategorie:d.kategorie||"Sonstiges", auftragId:"", notiz:d.notiz||"", created:now };
+      if(d.teile?.length) o.teile=d.teile;
       if(r.beleg){ o.bild=true; o.bildTyp=r.beleg.typ; o.bildName=r.beleg.name; o.bildLokal = mode==="db" && r.beleg.data.length>DB_IMG_MAX; if(r.ocrText) o.ocrText=r.ocrText; }
       out.push([o, r.beleg]); upsertLocal("ausgaben", o); });
     lsSave(); UI.ausMonth=(out[out.length-1]?.[0].datum||today()).slice(0,7); render();
@@ -3068,6 +3187,11 @@ function kundeMenu(id, row){
     const sum=out.reduce((s,[o])=>s+o.brutto,0);
     BT=null; closeSheet();
     toast(fail ? `${out.length-fail} von ${out.length} gespeichert – ${fail} fehlgeschlagen` : `${out.length} Ausgabe${out.length===1?"":"n"} gespeichert · ${eur(sum)}`);
+    // v75: Händlerbelege mit Ersatzteilen direkt in eine Kundenrechnung überführen
+    const mitTeil=out.map(([o])=>o).filter(o=>o.teile?.length);
+    if(mitTeil.length) setTimeout(()=>{ if(!$("#sheet").hidden) return;
+      openPicker("→ Kundenrechnung?", [...mitTeil.map(o=>({label:o.teile.map(teilTxt).join(", ").slice(0,70), sub:`${o.lieferant} · ${deDate(o.datum)} · EK ${eur(o.brutto)}`, id:o.id})), {label:"Später", sub:"Geht jederzeit über die Ausgabe", id:""}],
+        p=>{ if(p.id) ausgabeZuRechnung(S.ausgaben.find(a=>a.id===p.id)); }); }, 500);
   }
 
   /* ---------- Ladebildschirm (Splash) ---------- */
@@ -4464,7 +4588,8 @@ function kundeMenu(id, row){
     } else raw=await viaProxy();
     const n = daten ? { haendler:daten.lieferant, datum:daten.datum, rechnungsnr:daten.rechnungsnr, brutto:daten.brutto,
         mwst_prozent: daten.steuern?.length===1 ? daten.steuern[0].satz : (daten.steuern||[]).slice().sort((a,b)=>(b.steuer||0)-(a.steuer||0))[0]?.satz ?? null,
-        notiz: (daten.positionen||[]).map(x=>x.bez).filter(Boolean).slice(0,3).join(", ").slice(0,80) || null }
+        notiz: (daten.positionen||[]).map(x=>x.bez).filter(Boolean).slice(0,3).join(", ").slice(0,80) || null,
+        teile: (daten.positionen||[]).map(x=>teilGeraet(x.bez)).filter(z=>z?.geraet && TEIL_RX.test(z.teil)) }
       : provNormalize(p, raw);
     const r=geminiParse(JSON.stringify(n));
     return { ...r, model:`${KI_PROV[p].kurz}${daten?.parser?` · ${daten.parser==="invoice"?"Invoice":"Expense"} Parser`:""}${via==="Vermittler"&&p!=="docai"?" (Vermittler)":""}${nutzung?` · ${kiQuotaTxt(nutzung)}`:""}`, ms:Math.round(performance.now()-t0), tried:[], daten, raw:JSON.stringify(daten||raw).slice(0,4000) };
