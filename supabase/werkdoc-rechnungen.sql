@@ -19,7 +19,7 @@ create extension if not exists pgcrypto with schema extensions;
 -- ---------------------------------------------------------------------
 create table if not exists public.wb_nummern (
   user_id uuid not null,
-  kind    text not null,          -- rechnung | angebot | kva
+  kind    text not null,          -- rechnung | angebot | kva | test (Testrechnungen TE-…)
   jahr    int  not null,          -- 0 = Nummern ohne Jahreszahl
   letzte  int  not null,
   primary key (user_id, kind, jahr)
@@ -41,7 +41,11 @@ create or replace function public.wb_naechste_nr(p_kind text, p_jahr int, p_min 
 returns int language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
-  if p_kind not in ('rechnung', 'angebot', 'kva') then raise exception 'unbekannte Belegart'; end if;
+  if p_kind not in ('rechnung', 'angebot', 'kva', 'test') then raise exception 'unbekannte Belegart'; end if;
+  -- Testrechnungen (TE-…) nur für das Konto info@repair-mobile.de
+  if p_kind = 'test' and lower(coalesce(auth.jwt()->>'email', '')) <> 'info@repair-mobile.de' then
+    raise exception 'testrechnungen_nicht_erlaubt';
+  end if;
   return public.wb_nr_ziehen(auth.uid(), p_kind, p_jahr, p_min);
 end $$;
 revoke all on function public.wb_naechste_nr(text, int, int) from public, anon;
@@ -49,6 +53,8 @@ grant execute on function public.wb_naechste_nr(text, int, int) to authenticated
 
 -- ---------------------------------------------------------------------
 -- 2) SCHUTZ: erstellte Rechnungen bleiben, wie sie sind
+--    Ausnahme: Testrechnungen (data.test = true, Nummer TE-…) dürfen gelöscht werden.
+--    Eine echte Rechnung kann nie nachträglich zur Testrechnung gemacht werden.
 -- ---------------------------------------------------------------------
 create or replace function public.wb_rechnung_schutz() returns trigger
 language plpgsql set search_path = public as $$
@@ -59,9 +65,11 @@ declare
   alt jsonb;
 begin
   if old.coll = 'rechnungen' and not coalesce(old.deleted, false) and old.data is not null
-     and coalesce(old.data->>'typ', 'rechnung') = 'rechnung' and coalesce(old.data->>'nr', '') <> '' then
+     and coalesce(old.data->>'typ', 'rechnung') = 'rechnung' and coalesce(old.data->>'nr', '') <> ''
+     and coalesce(old.data->>'test', 'false') <> 'true' then
     new.deleted := false;                                    -- Löschen wird ignoriert
     if new.data is null then new.data := old.data; end if;
+    new.data := new.data - 'test';                           -- echte Rechnung bleibt echt
     select coalesce(jsonb_object_agg(k, old.data->k), '{}'::jsonb) into alt
       from unnest(geschuetzt) k where old.data ? k;
     new.data := new.data || alt;                             -- Rechnungsinhalt bleibt der alte
@@ -123,6 +131,7 @@ begin
   -- schon eine gültige (nicht stornierte) Rechnung zu diesem Auftrag?
   select r.data->>'nr' into vorhanden from public.wb_records r
    where r.user_id = u and r.coll = 'rechnungen' and not coalesce(r.deleted, false)
+     and coalesce(r.data->>'test', 'false') <> 'true'
      and r.data->>'websiteAuftrag' = ref and coalesce(r.data->>'nr', '') <> ''
      and coalesce(r.data->>'status', 'offen') <> 'storniert' limit 1;
   if vorhanden is not null then raise exception 'bereits_rechnung:%', vorhanden using errcode = '23505'; end if;
@@ -137,6 +146,7 @@ begin
   -- höchste schon vergebene laufende Nummer (wie in der App: jede Zahl außer der Jahreszahl zählt)
   select max(m[1]::int) into hoechste from public.wb_records r, regexp_matches(r.data->>'nr', '\d+', 'g') m
    where r.user_id = u and r.coll = 'rechnungen' and coalesce(r.data->>'typ', 'rechnung') = 'rechnung'
+     and coalesce(r.data->>'test', 'false') <> 'true'                       -- Testrechnungen zählen nicht
      and coalesce(r.data->>'nr', '') <> '' and length(m[1]) < 6 and m[1]::int <> jahr
      and (jahr = 0 or left(r.data->>'datum', 4) = jahr::text);
   n := public.wb_nr_ziehen(u, 'rechnung', jahr, greatest(coalesce(hoechste, 0) + 1, start));
@@ -250,7 +260,7 @@ begin
    where z.schluessel_hash = encode(extensions.digest(coalesce(p_key, ''), 'sha256'), 'hex');
   if u is null then raise exception 'zugang_verweigert' using errcode = '28000'; end if;
   select coalesce(jsonb_agg(jsonb_build_object('nr', r.data->>'nr', 'status', coalesce(r.data->>'status', 'offen'))), '[]'::jsonb) into erg
-    from public.wb_records r where r.user_id = u and r.coll = 'rechnungen' and not coalesce(r.deleted, false) and r.data->>'websiteAuftrag' = p_ref;
+    from public.wb_records r where r.user_id = u and r.coll = 'rechnungen' and not coalesce(r.deleted, false) and coalesce(r.data->>'test', 'false') <> 'true' and r.data->>'websiteAuftrag' = p_ref;
   return erg;
 end $$;
 revoke all on function public.wb_website_status(text, text) from public;
