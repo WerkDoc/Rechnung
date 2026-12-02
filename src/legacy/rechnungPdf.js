@@ -243,7 +243,10 @@ export function zeichneRechnung(doc, B) {
     }
   }
   (B.texte || []).filter(Boolean).forEach(absatz);
-  y += 9.5; if (y + 4 > BOTTOM + 4) neueSeite();   // Gruß darf bis knapp über die Seitenzahl (267,7 mm) reichen
+  // Gruß (2 Zeilen, links) darf bis 266 mm reichen – die Seitenzahl steht rechts, die Fußzeile beginnt erst bei 275,6 mm.
+  // Wird es knapp, rückt er näher an den Text (mind. 5 mm), statt allein auf eine zweite Seite zu rutschen.
+  const GRUSS_MAX = 266;
+  if (y + 5 > GRUSS_MAX) { neueSeite(); y += 9.5; } else y = Math.min(y + 9.5, GRUSS_MAX);
   fnt("normal", 9.3); txt("Mit freundlichen Grüßen", L + 1.4, y); y += 3.9;
   const g = B.gruss || f.name || "", gm = g.match(/^([A-ZÄÖÜ][a-zäöüß]+)([A-ZÄÖÜ][A-Za-zÄÖÜäöüß]*)$/);
   fnt("bold", 9.3); if (gm) { txt(gm[1], L + 1.4, y); col(BLUE); txt(gm[2], L + 1.4 + doc.getTextWidth(gm[1]), y); col(INK); } else txt(g, L + 1.4, y);
