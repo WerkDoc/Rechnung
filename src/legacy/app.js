@@ -1026,7 +1026,8 @@ export function startApp(){
     } else {
       if(!["storniert","abgelehnt"].includes(st)) add("Versenden", k?.mail ? `PDF teilen – z. B. an ${k.mail}` : "PDF teilen per WhatsApp, E-Mail oder AirDrop", ()=>{ savePdf(r); if(st==="offen") setTimeout(()=>toastAction("Als versendet markieren?", "Ja", ()=>setDocStatus(r,"versendet",false), 7000), 900); });
       if(st==="offen") add("Als versendet markieren", "Rechnung ist beim Kunden", ()=>setDocStatus(r,"versendet",false));
-      if(isR && ["offen","versendet","ueberfaellig"].includes(st)) add("Als bezahlt markieren", `Geld ist eingegangen (heute, ${eur(calc(r).brutto)})`, ()=>setDocStatus(r,"bezahlt",false));
+      if(isR && ["offen","versendet","ueberfaellig"].includes(st)) add("Als bezahlt markieren", `Geld ist eingegangen (${eur(calc(r).brutto)}) – Datum wählen`, ()=>pickPaidDate(r, d=>setDocStatus(r,"bezahlt",false,d)));
+      if(isR && st==="bezahlt") add("Zahlungsdatum ändern", r.bezahltAm?`Aktuell: ${deDate(r.bezahltAm)}`:"Noch kein Datum hinterlegt", ()=>pickPaidDate(r, d=>setDocStatus(r,"bezahlt",false,d)));
       if(isR && st==="bezahlt") add("Zahlung zurücknehmen", "Wieder als offen führen", ()=>setDocStatus(r,"offen",false));
       if(!isR && ["offen","versendet"].includes(st)){ add("Angenommen", "Kunde hat zugesagt", ()=>setDocStatus(r,"akzeptiert",false)); add("Abgelehnt", "Kunde hat abgesagt", ()=>setDocStatus(r,"abgelehnt",false)); }
       if(!isR && st!=="abgelehnt") add("In Rechnung umwandeln", "Positionen werden übernommen", ()=>{ const d=newDocFrom({typ:"rechnung", from:r}); renderEditor(d,false); });
@@ -1562,16 +1563,35 @@ function kundeMenu(id, row){
     const sn=$("#dSent"); if(sn) sn.onclick=()=>setDocStatus(r,"versendet");
     const ds=$("#dStatus"); if(ds) ds.onclick=()=>{
       const opts = t==="rechnung" ? ["offen","versendet","bezahlt","storniert"] : ["offen","versendet","akzeptiert","abgelehnt"];
-      const subs = {offen:"Erstellt, noch nicht verschickt", versendet:"An den Kunden geschickt", bezahlt:"Geld ist eingegangen (heute)", storniert:"Rechnung ungültig, bleibt zur Nachweisführung erhalten", akzeptiert:"Kunde hat zugesagt", abgelehnt:"Kunde hat abgesagt"};
-      openPicker("Status ändern", opts.filter(s=>s!==(r.status||"offen")).map(s=>({label:DST[s], sub:subs[s], pill:s, value:s})), o=>setDocStatus(r,o.value));
+      const subs = {offen:"Erstellt, noch nicht verschickt", versendet:"An den Kunden geschickt", bezahlt:"Geld ist eingegangen – Datum wählst du gleich", storniert:"Rechnung ungültig, bleibt zur Nachweisführung erhalten", akzeptiert:"Kunde hat zugesagt", abgelehnt:"Kunde hat abgesagt"};
+      const liste = opts.filter(s=>s!==(r.status||"offen")).map(s=>({label:DST[s], sub:subs[s], pill:s, value:s}));
+      if(r.status==="bezahlt") liste.unshift({label:"Zahlungsdatum ändern", sub:r.bezahltAm?`Aktuell: ${deDate(r.bezahltAm)}`:"Noch kein Datum hinterlegt", value:"_datum"});
+      openPicker("Status ändern", liste, o=> o.value==="bezahlt"||o.value==="_datum"
+        ? pickPaidDate(r, d=>setDocStatus(r,"bezahlt",true,d))
+        : setDocStatus(r,o.value));
     };
     const eko=$("#dEkOpen"); if(eko) eko.onclick=()=>openAusgabe(r.ausgabeId);
     const dl=$("#dDel"); if(dl) dl.onclick=()=>confirmBox(st==="entwurf"?"Diesen Entwurf löschen?":`${T.l} ${esc(r.nr)} wirklich löschen?`, ()=>{ remove("rechnungen",r.id); closeSheet(); toast("Gelöscht"); });
   }
-  function setDocStatus(r, s, reopen=true){
-    const o={...r, status:s, verlauf:[...(r.verlauf||[]), {t:nowStamp(), e:`Status: ${DST[s]}`}]};
-    if(s==="bezahlt") o.bezahltAm=today(); else if(r.status==="bezahlt") o.bezahltAm="";
-    delete o.bezahlt; save("rechnungen",o); toast(`Status: ${DST[s]}`); if(reopen) openDoc(r.id);
+  function setDocStatus(r, s, reopen=true, am){
+    const nurDatum = s==="bezahlt" && r.status==="bezahlt";
+    const e = nurDatum ? `Zahlungsdatum: ${deDate(am||today())}` : `Status: ${DST[s]}${s==="bezahlt"&&am&&am!==today()?` (am ${deDate(am)})`:""}`;
+    const o={...r, status:s, verlauf:[...(r.verlauf||[]), {t:nowStamp(), e}]};
+    if(s==="bezahlt") o.bezahltAm=am||today(); else if(r.status==="bezahlt") o.bezahltAm="";
+    delete o.bezahlt; save("rechnungen",o); toast(nurDatum?`Bezahlt am ${deDate(o.bezahltAm)}`:`Status: ${DST[s]}`); if(reopen) openDoc(r.id);
+  }
+  // Zahlungsdatum wählen: schnelle Vorschläge + freies Datum (Standard heute, nicht in der Zukunft)
+  function pickPaidDate(r, done){
+    const h=today(), g=addDays(h,-1), wt = d => new Date(d+"T12:00").toLocaleDateString("de-DE",{weekday:"long"});
+    const vor=[{label:"Heute", sub:`${wt(h)}, ${deDate(h)}`, d:h}, {label:"Gestern", sub:`${wt(g)}, ${deDate(g)}`, d:g}];
+    if(r.datum && r.datum<g) vor.push({label:"Am Rechnungsdatum", sub:`${wt(r.datum)}, ${deDate(r.datum)}`, d:r.datum});
+    openPicker("Wann wurde bezahlt?", vor, o=>done(o.d));
+    const p=$("#picker"), start=(r.status==="bezahlt"&&r.bezahltAm)||h;
+    $("#pkClose").insertAdjacentHTML("beforebegin", `<div class="opt pkdate" style="--i:${vor.length}"><label for="pkDate">Anderes Datum<input type="date" class="input" id="pkDate" value="${start}" max="${h}"></label><button class="btn accent" id="pkDateOk">Übernehmen</button></div>`);
+    $("#pkDateOk").onclick=e=>{ e.stopPropagation(); const d=$("#pkDate").value;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast("Bitte ein Datum wählen");
+      if(d>h) return toast("Das Datum liegt in der Zukunft");
+      closePicker(true); done(d); };
   }
   function mailText(r){
     const k=kunde(r.kundeId)||{}, f=S.firma, t=dTyp(r), c=calc(r);
