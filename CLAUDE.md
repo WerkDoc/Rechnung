@@ -57,3 +57,9 @@ Diese Teile in `src/legacy/app.js` dürfen bei Layout-/Design-Umbauten nicht ver
 - Erledigt (sichtbar an RE-037/2026): Nummern mit Jahreszahl ab 030, Kontoinhaber eingetragen, Anbindung an die Website läuft.
 - Nutzer leert den Textbaustein „Hinweis auf Rechnungen“ in den Einstellungen. RE-037 behält ihn (Notiz ist nach Nummernvergabe geschützt).
 - PRs immer mit **Merge-Commit** mergen (nicht Squash), sonst verschwindet der Commit, auf den die Website zeigt.
+
+## Speicher- & Performance-Regeln (bei jedem neuen Feature einhalten)
+- **PDFs & Bilder:** Jede neu erzeugte `pdf.js`-Instanz mit `.destroy()` beenden, laufende Render-Tasks abbrechen, temporäre `<canvas>`-Elemente nach Nutzung auf `width = 0; height = 0` setzen und alle `URL.createObjectURL(...)` sofort nach Gebrauch mit `URL.revokeObjectURL(...)` freigeeben.
+- **Kamera, Mikrofon & Timer:** Streams (`track.stop()`), `requestAnimationFrame` und `setInterval` beim Schließen eines Modals oder beim Wechsel in den Hintergrund (`visibilitychange`) sofort stoppen.
+- **Event-Listener:** Keine doppelten `window`- oder `document`-Listener beim erneuten Öffnen von Ansichten registrieren; Listener beim Schließen sauber entfernen.
+- **Animationen:** Übergänge und Modals ausschließlich mit GPU-freundlichen Properties (`transform`, `opacity`) animieren (kein `top`, `left`, `height`, `width` oder `transition: all`) und keinen `backdrop-filter: blur()` auf bewegten Flächen einsetzen.
