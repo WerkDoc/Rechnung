@@ -94,7 +94,9 @@ export function startApp(){
     text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 10h16M4 14h10M4 18h7"/></svg>',
     table:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg>'
   };
-  function toast(msg, ms=2600){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove("on"),ms); }
+  // wichtig=true (z. B. „Speicher voll“): bleibt stehen und wird nicht sofort von „Gespeichert“ o. Ä. überschrieben
+  function toast(msg, ms=2600, wichtig=false){ if(!wichtig && Date.now()<(toast._lock||0)) return; toast._lock = wichtig ? Date.now()+ms : 0;
+    const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove("on"),ms); }
 
   const STATUS = { angenommen:{l:"Angenommen",n:1}, reparatur:{l:"In Reparatur",n:2}, fertig:{l:"Abholbereit",n:3}, abgeholt:{l:"Abgeholt",n:4} };
   const EINH = [["Stk.","Stück"],["Std.","Stunden"],["Min.","Minuten"],["psch.","Pauschal"],["Tag","Tage"],["km","Kilometer"],["m","Meter"]];
@@ -137,7 +139,16 @@ export function startApp(){
   const LS_GUEST = "repairmobile-werkbank-gast";
   const LS_KEY = GUEST ? LS_GUEST : "repairmobile-werkbank-v1";
   function lsLoad(){ try{ const raw=localStorage.getItem(LS_KEY); if(raw) Object.assign(S, JSON.parse(raw)); }catch(e){} for(const c of COLLS) if(!Array.isArray(S[c])) S[c]=[]; }
-  function lsSave(){ if(mode!=="local") return; try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){} }
+  // v76: Gerätespeicher voll (localStorage/IndexedDB) → deutlicher Hinweis statt still nichts zu speichern
+  const istSpeicherVoll = e => !!e && (e.name==="QuotaExceededError" || e.name==="NS_ERROR_DOM_QUOTA_REACHED" || e.code===22 || e.code===1014);
+  let SPEICHER_HINWEIS=0;
+  function speicherVoll(e){
+    if(!istSpeicherVoll(e)) return false;
+    const n=Date.now(); if(n-SPEICHER_HINWEIS>15000){ SPEICHER_HINWEIS=n;
+      toast(GUEST ? "Speicher voll – der Gastmodus kann nichts mehr sichern. Bitte unter Einstellungen „Testdaten zurücksetzen“ tippen." : "Speicher auf diesem Gerät ist voll – deine letzte Änderung ist evtl. nicht gesichert. Bitte ein Backup machen und alte Belegbilder löschen.", 7000, true); }
+    return true;
+  }
+  function lsSave(){ if(mode!=="local") return; try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ speicherVoll(e); } }
   function upsertLocal(coll, obj){ obj._upd=Date.now(); const arr=S[coll]; const i=arr.findIndex(x=>x.id===obj.id); if(i>=0) arr[i]=obj; else arr.push(obj); if(typeof cloudQueue==="function") cloudQueue(coll, obj.id, obj); }
   async function save(coll, obj){
     upsertLocal(coll, obj); lsSave(); render();
@@ -296,7 +307,7 @@ export function startApp(){
   /* ---------- UI state ---------- */
   const UI = { sel:null, selVis:{kunden:[],teile:[],rechnungen:[]}, view:"home", filter:"offen", q:"", calMonth:today().slice(0,7), calDay:today(), calZoom:"month", docSeg:"rechnungen", docFilter:"alle", ausMonth:today().slice(0,7), csvYear:String(new Date().getFullYear()), csvMonth:"" };
   const titles = {home:"Übersicht", auftraege:"Aufträge", kalender:"Kalender", rechnungen:"Rechnungen", kunden:"Kunden", mehr:"Einstellungen"};
-  const APP_VER="75";                                   // bei jeder Auslieferung hochzählen – steht unten in den Einstellungen
+  const APP_VER="76";                                   // bei jeder Auslieferung hochzählen – steht unten in den Einstellungen
   const TAB_ORDER=["home","auftraege","kalender","rechnungen","kunden"];   // Einstellungen: Zahnrad oben rechts
   const reducedMotion = () => { try{ return matchMedia("(prefers-reduced-motion: reduce)").matches; }catch(e){ return false; } };
   const EASE_OUT="cubic-bezier(.2,.8,.2,1)", EASE_IN="cubic-bezier(.4,0,1,1)";
@@ -409,7 +420,11 @@ export function startApp(){
   $("#btnAdd").addEventListener("click", addAction);
 
   /* ---------- render ---------- */
+  // v76: Sucheingabe in Listen – erst nach kurzer Tipp-Pause neu zeichnen (nicht bei jedem Buchstaben die ganze Ansicht)
+  let RENDER_Q_T=0;
+  const renderSoon = (ms=170) => { clearTimeout(RENDER_Q_T); RENDER_Q_T=setTimeout(()=>{ RENDER_Q_T=0; render(); }, ms); };
   function render(){
+    clearTimeout(RENDER_Q_T); RENDER_Q_T=0;   // ein vollständiges Zeichnen macht ein wartendes Such-Zeichnen überflüssig
     applyBranding();
     $("#viewTitle").textContent = UI.view==="rechnungen" && UI.docSeg==="ausgaben" ? "Ausgaben" : UI.view==="rechnungen" && UI.docSeg==="angebote" ? "Angebote & KVA" : titles[UI.view];
     setActiveTab(UI.view);
@@ -887,7 +902,7 @@ export function startApp(){
       if(a==="backupCancel"){ UI.pendingImport=null; render(); }
     };
     fillThumbs(m);
-    const q=$("#q"); if(q) q.oninput = () => { UI.q=q.value; render(); };
+    const q=$("#q"); if(q) q.oninput = () => { UI.q=q.value; renderSoon(); };
     const bf=$("#backupFile"); if(bf) bf.onchange = importBackup;
     const st=$("#setStempel"); if(st) st.onchange = () => { setFirma({stempel:st.checked}); toast(st.checked?"„BEZAHLT“-Stempel an":"„BEZAHLT“-Stempel aus"); };
     const cy=$("#csvYear"); if(cy) cy.onchange = () => { UI.csvYear=cy.value; render(); };
@@ -897,7 +912,7 @@ export function startApp(){
   /* ---------- sheet ---------- */
   let sheetSave=null, sheetRight=null;
   function openSheet(title, body, onSave, saveLabel="Speichern", opts={}){
-    $("#sTitle").innerHTML=title; $("#sBody").innerHTML=body; $("#sBody").scrollTop=0;
+    $("#sTitle").innerHTML=title; pdfVorschauFrei($("#sBody")); $("#sBody").innerHTML=body; $("#sBody").scrollTop=0;
     const sb=$("#sSave"); sheetSave=onSave; sheetRight=opts.onRight||null;
     if(opts.onRight){ sb.hidden=false; sb.className="hbtn icon"; sb.innerHTML=opts.rightIcon; sb.setAttribute("aria-label",opts.rightLabel||""); }
     else { sb.className="hbtn go"; sb.textContent=saveLabel; sb.removeAttribute("aria-label"); sb.hidden=!onSave; }
@@ -936,13 +951,13 @@ export function startApp(){
       sc.animate([{opacity:1},{opacity:0}],{duration:320,fill:"forwards"});
       const an=sh.animate([{clipPath:"inset(0px 0px 0px 0px round 22px)", opacity:1},{clipPath:ins, opacity:.0}],{duration:340,easing:"cubic-bezier(.4,0,.2,1)",fill:"forwards"});
       an.onfinish=()=>{ sh.classList.add("notrans"); sc.classList.add("notrans"); sh.classList.remove("on"); sc.classList.remove("on"); sc.hidden=true; sh.hidden=true;
-        $("#sBody").innerHTML=""; $("#sFoot").innerHTML=""; sh.getAnimations().forEach(a=>a.cancel()); sc.getAnimations().forEach(a=>a.cancel()); $("#sBody").getAnimations().forEach(a=>a.cancel());
+        pdfVorschauFrei($("#sBody")); $("#sBody").innerHTML=""; $("#sFoot").innerHTML=""; sh.getAnimations().forEach(a=>a.cancel()); sc.getAnimations().forEach(a=>a.cancel()); $("#sBody").getAnimations().forEach(a=>a.cancel());
         requestAnimationFrame(()=>{ sh.classList.remove("notrans"); sc.classList.remove("notrans"); });
         card.animate?.([{transform:"scale(.97)"},{transform:"none"}],{duration:260,easing:"cubic-bezier(.2,.9,.3,1.2)"}); };
       return;
     }
     $("#scrim").classList.remove("on"); $("#sheet").classList.remove("on");
-    setTimeout(()=>{ $("#scrim").hidden=true; $("#sheet").hidden=true; $("#sBody").innerHTML=""; $("#sFoot").innerHTML=""; }, 230);
+    setTimeout(()=>{ $("#scrim").hidden=true; $("#sheet").hidden=true; pdfVorschauFrei($("#sBody")); $("#sBody").innerHTML=""; $("#sFoot").innerHTML=""; }, 230);
   }
   /* ---------- Segment-Knöpfe: gleitender Schieber wie bei iOS ---------- */
   const SEG_POS=new Map();
@@ -1213,21 +1228,44 @@ function kundeMenu(id, row){
     const id="pv"+uid(); PDF_PREV.set(id, r); setTimeout(()=>zeichnePdfVorschau(id), 0);
     return `<div class="pscale" data-zoomdoc><div class="pinner pdfprev" id="${id}"><div class="pdfseite"></div></div></div>`;
   }
+  // v76: Jede Vorschau räumt hinter sich auf – pdf.js-Dokument zerstören (Worker-Speicher), Seiten-Ressourcen freigeben,
+  // laufendes Zeichnen abbrechen, wenn die Vorschau geschlossen oder durch einen anderen Beleg ersetzt wurde,
+  // und Canvas-Bitmaps sofort freigeben (iPhone/Safari hat ein knappes Canvas-Speicherlimit).
+  const PDF_LAUF=new Map();   // id → { abbruch, task }
+  const canvasFrei = c => { try{ c.width=0; c.height=0; }catch(e){} };
+  function pdfVorschauFrei(root){
+    if(!root) return;
+    root.querySelectorAll(".pdfprev").forEach(el=>{ PDF_PREV.delete(el.id); const l=PDF_LAUF.get(el.id); if(l){ l.abbruch=true; try{ l.task?.cancel(); }catch(e){} } });
+    root.querySelectorAll(".pdfprev canvas").forEach(canvasFrei);
+  }
   async function zeichnePdfVorschau(id){
     const r=PDF_PREV.get(id); PDF_PREV.delete(id); const el=document.getElementById(id); if(!el||!r) return;
+    const lauf={abbruch:false, task:null, laden:null}; PDF_LAUF.set(id, lauf);
+    const weg = () => lauf.abbruch || !el.isConnected;          // Vorschau inzwischen geschlossen/ersetzt → Ergebnis verwerfen
+    let seiten=[];
     try{
-      await SCHRIFT_P; const lib=await ladePdfJs();
-      const pdf=await lib.getDocument({data:buildPdfDoc(r).output("arraybuffer"), isEvalSupported:false}).promise;
-      const px=2.5, seiten=[];   // 2,5 Bildpunkte je Blatt-Pixel: scharf auch beim Vergrößern
+      await SCHRIFT_P; if(weg()) return; const lib=await ladePdfJs(); if(weg()) return;
+      lauf.laden=lib.getDocument({data:buildPdfDoc(r).output("arraybuffer"), isEvalSupported:false});
+      const pdf=await lauf.laden.promise;
+      const px=2.5;   // 2,5 Bildpunkte je Blatt-Pixel: scharf auch beim Vergrößern
       for(let i=1;i<=pdf.numPages;i++){
+        if(weg()) return;
         const page=await pdf.getPage(i), vp1=page.getViewport({scale:1}), vp=page.getViewport({scale:794/vp1.width*px});
-        const c=document.createElement("canvas"); c.width=Math.round(vp.width); c.height=Math.round(vp.height);
+        const c=document.createElement("canvas"); c.width=Math.round(vp.width); c.height=Math.round(vp.height); seiten.push(c);
         c.style.height=Math.round(vp.height/px)+"px";
-        await page.render({canvasContext:c.getContext("2d"), viewport:vp}).promise; seiten.push(c);
+        lauf.task=page.render({canvasContext:c.getContext("2d"), viewport:vp});
+        try{ await lauf.task.promise; } finally{ lauf.task=null; page.cleanup(); }
       }
-      if(!document.getElementById(id)) return;
-      el.replaceChildren(...seiten); fitPapers();
-    }catch(e){ console.warn("PDF-Vorschau:", e); el.innerHTML=`<div class="pdfseite pdffehler">Vorschau nicht verfügbar – bitte „PDF speichern / teilen“ nutzen.</div>`; }
+      if(weg()) return;
+      el.replaceChildren(...seiten); seiten=[]; fitPapers();
+    }catch(e){
+      if(weg() || e?.name==="RenderingCancelledException") return;
+      console.warn("PDF-Vorschau:", e); el.innerHTML=`<div class="pdfseite pdffehler">Vorschau nicht verfügbar – bitte „PDF speichern / teilen“ nutzen.</div>`;
+    }finally{
+      PDF_LAUF.delete(id);
+      seiten.forEach(canvasFrei);                                  // nicht angezeigte Seiten sofort freigeben
+      lauf.laden?.destroy().catch(()=>{});                         // pdf.js-Dokument + eigenen Worker beenden (Bild ist schon im Canvas)
+    }
   }
   function fitPapers(root=document){
     $$(".pscale", root).forEach(el=>{ const inner=$(".pinner",el); const pe=el.parentElement, cs=getComputedStyle(pe); const w=pe.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight); const s=Math.min(w/794, 2.5)*(+el.dataset.z||1);
@@ -1237,10 +1275,10 @@ function kundeMenu(id, row){
   function openViewer(r, note){
     $("#vTitle").textContent = TYP[dTyp(r)].l;
     const n=$("#vNote"); if(note){ n.innerHTML=note; n.hidden=false; } else n.hidden=true;
-    $("#vBody").innerHTML = paperBox(r); $("#viewer").hidden=false;
+    pdfVorschauFrei($("#vBody")); $("#vBody").innerHTML = paperBox(r); $("#viewer").hidden=false;
     const imgs=$$("#vBody img"); fitPapers($("#viewer")); imgs.forEach(i=>i.complete||i.addEventListener("load",()=>fitPapers($("#viewer")),{once:true}));
   }
-  function closeViewer(){ $("#viewer").hidden=true; $("#vBody").innerHTML=""; }
+  function closeViewer(){ $("#viewer").hidden=true; pdfVorschauFrei($("#vBody")); $("#vBody").innerHTML=""; }
   function zoomViewer(dir){ const el=$("#vBody .pscale"); if(!el) return; let z=+el.dataset.z||1; z=Math.max(1,Math.min(3, z+(dir>0?.5:-.5))); el.dataset.z=z; fitPapers($("#viewer")); }
   $("#vClose").onclick=closeViewer; $("#vIn").onclick=()=>zoomViewer(1); $("#vOut").onclick=()=>zoomViewer(-1);
 
@@ -1979,7 +2017,8 @@ function kundeMenu(id, row){
       const cw=maxX-minX+1, ch=maxY-minY+1, s=Math.min(1,900/cw,300/ch);
       const c=document.createElement("canvas"); c.width=Math.round(cw*s); c.height=Math.round(ch*s); const x=c.getContext("2d");
       x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height); x.imageSmoothingQuality="high"; x.drawImage(c0,minX,minY,cw,ch,0,0,c.width,c.height);
-      done(c.toDataURL("image/jpeg",.9));
+      const out=c.toDataURL("image/jpeg",.9); canvasFrei(c0); canvasFrei(c);   // v76: Arbeits-Canvases sofort freigeben
+      done(out);
     };
     img.onerror=()=>toast("Bild konnte nicht gelesen werden");
     img.src=dataUrl;
@@ -2034,7 +2073,7 @@ function kundeMenu(id, row){
     const nrUpd=()=>{ const f2={...S.firma, ...readNrForm()};
       $("#nrPrev").innerHTML=[["Auftrag",nextJobNrFor(f2)],["Rechnung",nextNr("rechnung",f2)],["Angebot",nextNr("angebot",f2)],["KVA",nextNr("kva",f2)]].map(([a,b])=>`<i>${a}</i><b>${esc(b)}</b>`).join(""); };
     ["cPreJob","cPreRe","cPreAn","cPreKv","cReStart"].forEach(id=>$("#"+id).oninput=nrUpd); $("#cNrJahr").onchange=nrUpd; nrUpd();
-    $("#cLogo").onchange=e=>{ const file=e.target.files[0]; if(!file) return; const rd=new FileReader(); rd.onload=()=>prepareLogo(rd.result, out=>{ logo=out; $("#lPrev img").hidden=false; $("#lPrev img").src=logo; $("#lInfo").textContent="Neues Logo – zum Übernehmen „Speichern“ tippen"; }); rd.readAsDataURL(file); };
+    $("#cLogo").onchange=e=>{ const file=e.target.files[0]; if(!file) return; const rd=new FileReader(); rd.onerror=()=>toast("Bild konnte nicht gelesen werden"); rd.onload=()=>prepareLogo(rd.result, out=>{ logo=out; $("#lPrev img").hidden=false; $("#lPrev img").src=logo; $("#lInfo").textContent="Neues Logo – zum Übernehmen „Speichern“ tippen"; }); rd.readAsDataURL(file); };
     $("#cGemEye").onclick=()=>{ const i=$("#cGemini"); i.type = i.type==="password" ? "text" : "password"; };
     bindKiForm();
     $("#cGemTest").onclick=async()=>{ const out=$("#cGemRes"), box=$("#cGemSteps"), btn=$("#cGemTest"), key=val("cGemini");
@@ -2203,13 +2242,16 @@ function kundeMenu(id, row){
   async function ocrPdf(dataUrl, prog){
     await withTimeout(loadScript(OCR_CDN.pdf), 30000, "PDF-Leser lädt nicht");
     const pdfjs=window.pdfjsLib; pdfjs.GlobalWorkerOptions.workerSrc=OCR_CDN.pdfWorker;
-    const doc=await pdfjs.getDocument({data:dataUrlBytes(dataUrl)}).promise; let text="";
-    for(let p=1;p<=Math.min(doc.numPages,3);p++){ const pg=await doc.getPage(p); text+=pdfLines((await pg.getTextContent()).items).join("\n")+"\n"; }
-    if(text.replace(/\s/g,"").length>40){ prog?.(1, "PDF-Text gelesen"); return {text, quelle:"pdf"}; }
-    // gescannte PDF ohne Textebene → Seite 1 als Bild auslesen
-    const pg=await doc.getPage(1), vp=pg.getViewport({scale:2.2}), c=document.createElement("canvas");
-    c.width=vp.width; c.height=vp.height; await pg.render({canvasContext:c.getContext("2d"), viewport:vp}).promise;
-    return {text:await ocrRecognize(c, prog), quelle:"scan"};
+    const task=pdfjs.getDocument({data:dataUrlBytes(dataUrl)}); let c=null;
+    try{
+      const doc=await task.promise; let text="";
+      for(let p=1;p<=Math.min(doc.numPages,3);p++){ const pg=await doc.getPage(p); text+=pdfLines((await pg.getTextContent()).items).join("\n")+"\n"; }
+      if(text.replace(/\s/g,"").length>40){ prog?.(1, "PDF-Text gelesen"); return {text, quelle:"pdf"}; }
+      // gescannte PDF ohne Textebene → Seite 1 als Bild auslesen
+      const pg=await doc.getPage(1), vp=pg.getViewport({scale:2.2}); c=document.createElement("canvas");
+      c.width=vp.width; c.height=vp.height; await pg.render({canvasContext:c.getContext("2d"), viewport:vp}).promise;
+      return {text:await ocrRecognize(c, prog), quelle:"scan"};
+    } finally { if(c) canvasFrei(c); task.destroy().catch(()=>{}); }   // v76: Worker + großes Canvas freigeben
   }
   async function ocrRecognize(canvas, prog){
     OCR_LOG = m => { if(!prog) return;
@@ -2222,7 +2264,7 @@ function kundeMenu(id, row){
   async function ocrBeleg(beleg, prog){
     if(beleg.typ==="application/pdf") return ocrPdf(beleg.data, prog);
     let c; try{ c=await ocrCanvasFromImage(OCR_SRC.get(beleg) || beleg.data); }catch(e){ c=await ocrCanvasFromImage(beleg.data); }
-    return {text:await ocrRecognize(c, prog), quelle:"foto"};
+    try{ return {text:await ocrRecognize(c, prog), quelle:"foto"}; } finally { canvasFrei(c); }
   }
 
   /* ---------- Beleg-Texterkennung: Betrag, Datum, MwSt., Händler, Rechnungs-Nr. aus OCR-Text ---------- */
@@ -2495,7 +2537,7 @@ function kundeMenu(id, row){
         const sc=Math.min(1, 2048/Math.max(img.naturalWidth,img.naturalHeight)), c=document.createElement("canvas");
         c.width=Math.round(img.naturalWidth*sc); c.height=Math.round(img.naturalHeight*sc);
         const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
-        return { mime_type:"image/jpeg", data:c.toDataURL("image/jpeg",.85).split(",")[1] };
+        try{ return { mime_type:"image/jpeg", data:c.toDataURL("image/jpeg",.85).split(",")[1] }; } finally { canvasFrei(c); }
       } finally { URL.revokeObjectURL(url); } }catch(e){} }
     return { mime_type:"image/jpeg", data:beleg.data.split(",")[1] };
   }
@@ -2687,7 +2729,7 @@ function kundeMenu(id, row){
   const BILD = {
     _p:null,
     open(){ if(this._p) return this._p; this._p=new Promise(res=>{ try{ const r=indexedDB.open("rm-belege",1); r.onupgradeneeded=()=>r.result.createObjectStore("b"); r.onsuccess=()=>res(r.result); r.onerror=()=>res(null); }catch(e){ res(null); } }); return this._p; },
-    async tx(mode, fn){ const db=await this.open(); if(!db) return null; return new Promise(res=>{ try{ const t=db.transaction("b",mode); const rq=fn(t.objectStore("b")); t.oncomplete=()=>res(rq?.result ?? null); t.onerror=t.onabort=()=>res(null); }catch(e){ res(null); } }); },
+    async tx(mode, fn){ const db=await this.open(); if(!db) return null; return new Promise(res=>{ try{ const t=db.transaction("b",mode); const rq=fn(t.objectStore("b")); t.oncomplete=()=>res(rq?.result ?? null); t.onerror=t.onabort=()=>{ speicherVoll(t.error); res(null); }; }catch(e){ speicherVoll(e); res(null); } }); },
     cache:new Map(),
     async put(id, rec){ this.cache.set(id,rec); await this.tx("readwrite", s=>s.put(rec,id)); cloudQueue("beleg", id, {typ:rec.typ, data:rec.data, name:rec.name, size:rec.size});
       if(mode==="db" && dbRefs?.bilder && rec.data.length<=DB_IMG_MAX){ try{ await dbRefs.bilder.doc(id).set(rec); return true; }catch(e){ return false; } } return mode!=="db"; },
@@ -2711,6 +2753,7 @@ function kundeMenu(id, row){
         out=c.toDataURL("image/jpeg",q); if(out.length<=DB_IMG_MAX-2000) break;
         if(q>.56) q-=.1; else max=Math.round(max*.8);
       }
+      canvasFrei(c);   // v76: Bitmap sofort freigeben (Mehrfach-Import: sonst stapeln sich große Canvases)
       return out;
     } finally { URL.revokeObjectURL(url); }
   }
@@ -2752,9 +2795,12 @@ function kundeMenu(id, row){
     return pdfjs.getDocument({data:dataUrlBytes(dataUrl)}).promise;
   }
   async function pdfThumb(dataUrl, w=120){
-    const doc=await pdfDoc(dataUrl), pg=await doc.getPage(1), v1=pg.getViewport({scale:1}), vp=pg.getViewport({scale:w*2/v1.width});
-    const c=document.createElement("canvas"); c.width=vp.width; c.height=vp.height; const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height);
-    await pg.render({canvasContext:g, viewport:vp}).promise; return c.toDataURL("image/jpeg",.8);
+    const doc=await pdfDoc(dataUrl); let c=null;
+    try{
+      const pg=await doc.getPage(1), v1=pg.getViewport({scale:1}), vp=pg.getViewport({scale:w*2/v1.width});
+      c=document.createElement("canvas"); c.width=vp.width; c.height=vp.height; const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height);
+      await pg.render({canvasContext:g, viewport:vp}).promise; return c.toDataURL("image/jpeg",.8);
+    } finally { if(c) canvasFrei(c); doc.destroy().catch(()=>{}); }   // v76: pdf.js-Worker beenden
   }
   function showBeleg(b, opts={}){
     if(!b) return;
@@ -2772,7 +2818,7 @@ function kundeMenu(id, row){
         <label class="wide"><span>Notiz</span><input data-q="notiz" placeholder="z. B. Display S22" value="${esc(f.notiz||"")}"></label></div>`:""}`;
     const pages=$("#bfPages", ov);
     const setZoom=z=>{ zoom=Math.max(1, Math.min(4, z)); pages.style.width=(zoom*100)+"%"; ov.classList.toggle("zoomed", zoom>1); };
-    const close=()=>{ if(u) setTimeout(()=>URL.revokeObjectURL(u),1000); ov.remove(); document.removeEventListener("keydown", esc_); opts.onClose?.(); };
+    const close=()=>{ if(u) setTimeout(()=>URL.revokeObjectURL(u),1000); $$("canvas", ov).forEach(canvasFrei); ov.remove(); document.removeEventListener("keydown", esc_); opts.onClose?.(); };
     const esc_=e=>{ if(e.key==="Escape") close(); };
     ov.onclick=e=>{ if(e.target.closest("[data-x]")) return close(); const z=e.target.closest("[data-z]"); if(z) setZoom(zoom*(+z.dataset.z>0?1.5:1/1.5)); };
     $$("img", pages).forEach(im=>im.ondblclick=()=>setZoom(zoom>1?1:2));
@@ -2782,7 +2828,8 @@ function kundeMenu(id, row){
     if(f && opts.focus) setTimeout(()=>{ const el=$(`[data-q="${opts.focus}"]`, ov); if(el && !el.value) el.focus({preventScroll:true}); }, 350);
     if(pdf){
       (async()=>{
-        try{ const doc=await pdfDoc(b.data); if(!ov.isConnected) return; pages.innerHTML="";
+        let doc=null;
+        try{ doc=await pdfDoc(b.data); if(!ov.isConnected) return; pages.innerHTML="";
           const n=Math.min(doc.numPages, 12), w=Math.min(1600, (ov.clientWidth||400)*(window.devicePixelRatio||2)*1.5);
           for(let p=1;p<=n;p++){ const pg=await doc.getPage(p), v1=pg.getViewport({scale:1}), vp=pg.getViewport({scale:w/v1.width});
             const c=document.createElement("canvas"); c.width=vp.width; c.height=vp.height; c.className="bfpage";
@@ -2790,6 +2837,7 @@ function kundeMenu(id, row){
             await pg.render({canvasContext:g, viewport:vp}).promise; if(!ov.isConnected) return; }
           if(doc.numPages>n) pages.insertAdjacentHTML("beforeend", `<div class="bfload">… ${doc.numPages-n} weitere Seiten – über ${ico.dl} öffnen</div>`);
         }catch(e){ if(ov.isConnected) pages.innerHTML=`<iframe src="${u}" title="Beleg"></iframe>`; }
+        finally{ doc?.destroy().catch(()=>{}); }   // v76: pdf.js-Dokument + Worker freigeben (Seiten sind schon gezeichnet)
       })();
     }
   }
@@ -3277,7 +3325,7 @@ function kundeMenu(id, row){
   }
   function storedUser(){ try{ const j=JSON.parse(localStorage.getItem(SB_STORE)||"null"); return j?.user || j?.currentSession?.user || null; }catch(e){ return null; } }
   const lsGet=(k,d)=>{ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch(e){ return d; } };
-  const lsSet=(k,v)=>{ try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
+  const lsSet=(k,v)=>{ try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ speicherVoll(e); return false; } };
   const obKey = () => "wb-outbox-"+(CLOUD.user?.id||"x");
   const obLoad = () => lsGet(obKey(), {});
   const obSave = o => lsSet(obKey(), o);
@@ -3321,7 +3369,15 @@ function kundeMenu(id, row){
     schedulePush();
   }
   function schedulePush(ms=1500){ clearTimeout(pushT); pushT=setTimeout(cloudPush, ms); }
-  async function cloudPush(){
+  // v76: Push/Pull/Sync laufen nie doppelt. Wer während eines Laufs anfragt (online-Event, Sichtbarkeit, Intervall,
+  // Knopf), bekommt dasselbe Promise; beim Pull wird danach genau einmal nachgeholt.
+  let PUSH_P=null, PULL_P=null, PULL_AGAIN=0, SYNC_P=null, SYNC_AGAIN=false;
+  function cloudPush(){
+    if(PUSH_P) return PUSH_P;
+    PUSH_P=cloudPushOnce().finally(()=>{ PUSH_P=null; });
+    return PUSH_P;
+  }
+  async function cloudPushOnce(){
     if(!cloudOn() || CLOUD.pushing) return;
     if(navigator.onLine===false){ setCloud("offline"); return; }
     const items=Object.values(obLoad()); if(!items.length){ setCloud("ok"); return; }
@@ -3356,8 +3412,16 @@ function kundeMenu(id, row){
     const obj={...r.data, id:r.id, _upd:r.upd};
     if(i>=0) arr[i]=obj; else arr.push(obj); return true;
   }
-  async function cloudPull(full=false){
-    if(!cloudOn() || CLOUD.pulling || navigator.onLine===false) return;
+  function cloudPull(full=false){
+    if(PULL_P){ PULL_AGAIN=Math.max(PULL_AGAIN, full?2:1); return PULL_P; }   // läuft schon → danach einmal nachholen (2 = komplett)
+    PULL_P=(async()=>{ let changed=0, f=full;
+      try{ for(;;){ changed+=(await cloudPullOnce(f))||0; if(!PULL_AGAIN || !cloudOn()) break; f=PULL_AGAIN===2; PULL_AGAIN=0; } }
+      finally{ PULL_P=null; PULL_AGAIN=0; }
+      return changed; })();
+    return PULL_P;
+  }
+  async function cloudPullOnce(full=false){
+    if(!cloudOn() || CLOUD.pulling || navigator.onLine===false) return 0;
     CLOUD.pulling=true;
     const lk="wb-lastpull-"+CLOUD.user.id; let since = full ? null : lsGet(lk, null), changed=0;
     try{
@@ -3382,12 +3446,33 @@ function kundeMenu(id, row){
     try{ const c=await sbClient(); const { data }=await c.from(SB_TABLE).select("data,deleted").eq("coll","beleg").eq("id",id).maybeSingle();
       return data && !data.deleted ? data.data : null; }catch(e){ return null; }
   }
-  async function cloudSyncNow(){ await cloudPush(); await cloudPull(); if(!obCount() && CLOUD.status!=="err") setCloud("ok"); }
+  function cloudSyncNow(){
+    if(SYNC_P){ SYNC_AGAIN=true; return SYNC_P; }
+    SYNC_P=(async()=>{
+      try{ do{ SYNC_AGAIN=false; await cloudPush(); await cloudPull(); }while(SYNC_AGAIN && cloudOn());
+        if(!obCount() && CLOUD.status!=="err") setCloud("ok"); }
+      finally{ SYNC_P=null; SYNC_AGAIN=false; }
+    })();
+    return SYNC_P;
+  }
+  // v76: Viele Live-Änderungen auf einmal (z. B. Import auf einem anderen Gerät) → einmal speichern + zeichnen statt pro Datensatz
+  let RT_T=0;
+  function remoteFlush(){ if(RT_T) return; RT_T=setTimeout(()=>{ RT_T=0; lsSave(); render(); }, 150); }
+  function cloudStop(){
+    clearInterval(pullTimer); pullTimer=null; clearTimeout(RT_T); RT_T=0;
+    try{ if(sbChan) sb.removeChannel(sbChan); }catch(e){} sbChan=null;
+  }
   function cloudRealtime(){
     try{ if(sbChan) sb.removeChannel(sbChan);
       sbChan=sb.channel("wb-"+CLOUD.user.id).on("postgres_changes", { event:"*", schema:"public", table:SB_TABLE, filter:`user_id=eq.${CLOUD.user.id}` },
-        p=>{ const r=p.new && p.new.coll ? p.new : null; if(r && r.coll!=="beleg" && applyRemote(r)){ lsSave(); render(); } }).subscribe();
+        p=>{ const r=p.new && p.new.coll ? p.new : null; if(r && r.coll!=="beleg" && applyRemote(r)) remoteFlush(); }).subscribe();
     }catch(e){}
+  }
+  // Live-Abgleich + 2-Minuten-Abgleich starten (idempotent: läuft er schon, passiert nichts)
+  function cloudLive(){
+    if(!cloudOn() || !sb || !CLOUD.user) return;
+    if(!sbChan) cloudRealtime();
+    if(!pullTimer) pullTimer=setInterval(()=>{ if(document.visibilityState==="visible") cloudSyncNow(); }, 120000);
   }
 
   /* --- Gemini-Key: Kopie je Konto auf dem Gerät, falls die Cloud-Firmendaten ihn (noch) nicht haben --- */
@@ -3416,7 +3501,7 @@ function kundeMenu(id, row){
     const fresh = CLOUD.user?.id!==user.id;
     CLOUD.user=user; CLOUD.off = IS_PREVIEW && mode==="db";
     hideAuth(); hideSplash();
-    if(!fresh){ if(!offline) cloudSyncNow(); return; }
+    if(!fresh){ if(!offline){ cloudSyncNow(); if(CLOUD.ready) sbClient().then(cloudLive, ()=>{}); } return; }   // v76: nach Offline-Start Live-Abgleich nachholen
     CLOUD.ready=false;
     const owner=lsGet("wb-owner", null);
     if(owner && owner!==user.id){ await wipeLocal(); lsSet("wb-lastpull-"+user.id, null); }
@@ -3438,11 +3523,10 @@ function kundeMenu(id, row){
     fillGaps();
     await cloudPush();
     if(adopt) toast("Deine Daten werden jetzt in die Cloud übertragen");
-    cloudRealtime();
-    clearInterval(pullTimer); pullTimer=setInterval(()=>{ if(document.visibilityState==="visible") cloudSyncNow(); }, 120000);
+    cloudStop(); cloudLive();
   }
   document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible" && cloudOn()) cloudSyncNow(); });
-  window.addEventListener("online", ()=>{ if(cloudOn()) cloudSyncNow(); else setCloud(CLOUD.status); });
+  window.addEventListener("online", ()=>{ if(cloudOn()){ cloudSyncNow(); if(CLOUD.ready) sbClient().then(cloudLive, ()=>{}); } else setCloud(CLOUD.status); });
   window.addEventListener("offline", ()=>setCloud("offline"));
 
   /* --- Anmeldebildschirm --- */
@@ -3562,7 +3646,7 @@ function kundeMenu(id, row){
   let LOGOUT_ASK=null;
   async function logoutNow(){
       LOGOUT_ASK=null; LOGGING_OUT=true; closeSheet();
-      clearInterval(pullTimer); try{ if(sbChan) sb.removeChannel(sbChan); }catch(e){}
+      cloudStop();
       try{ const c=await sbClient(); await c.auth.signOut({ scope:"local" }); }catch(e){}
       try{ localStorage.removeItem(SB_STORE); }catch(e){}
       lsSet(obKey(), null); lsSet("wb-owner", null); if(CLOUD.user) lsSet("wb-lastpull-"+CLOUD.user.id, null);
@@ -4048,7 +4132,7 @@ function kundeMenu(id, row){
     S.firma = {...data.firma, geminiApiKey: data.firma.geminiApiKey || S.firma.geminiApiKey || "", geminiModel: data.firma.geminiModel || S.firma.geminiModel || "", kiCfg: data.firma.kiCfg || S.firma.kiCfg, kiAnbieter: data.firma.kiAnbieter || S.firma.kiAnbieter};
     const before={}; for(const c of COLLS) before[c]=S[c].map(x=>x.id);
     for(const c of COLLS) S[c] = data[c].map(o=>({...o}));
-    try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){}
+    try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ speicherVoll(e); }
     render();
     if(cloudOn()){ for(const c of COLLS){ const keep=new Set(S[c].map(x=>x.id)); before[c].filter(id=>!keep.has(id)).forEach(id=>cloudQueue(c, id, null, true)); }
       const now=Date.now(); for(const c of COLLS) S[c].forEach(x=>x._upd=now); S.firma._upd=now; cloudQueueAll(); }
@@ -4132,7 +4216,8 @@ function kundeMenu(id, row){
   function openSearch(){
     closeMenu();
     openSheet("Suchen", `<label class="ssearch">${ico.search}<input id="sq" type="search" placeholder="Aufträge, Kunden, Termine suchen…" autocomplete="off" enterkeyhint="search"></label><div id="sres" style="display:flex;flex-direction:column;gap:16px">${searchResults("")}</div>`, null, "", {cancelLabel:"Schließen"});
-    const inp=$("#sq"); inp.oninput=()=>{ $("#sres").innerHTML=searchResults(inp.value); };
+    const inp=$("#sq"); let sqT=0;   // v76: Suche erst nach kurzer Tipp-Pause ausführen
+    inp.oninput=()=>{ clearTimeout(sqT); sqT=setTimeout(()=>{ const res=$("#sres"); if(res && inp.isConnected) res.innerHTML=searchResults(inp.value); }, 160); };
     $("#sres").onclick=e=>{ const b=e.target.closest("[data-sid]"); if(!b) return; const t=b.dataset.st, id=b.dataset.sid; if(t==="job") openJobDetail(id); else if(t==="doc") openDoc(id); else openKunde(id); };
     setTimeout(()=>inp.focus(), 280);
   }
@@ -4464,8 +4549,9 @@ function kundeMenu(id, row){
     const one=k=>sg[k]?`<div class="sig"><img src="${sg[k].img}" alt="Unterschrift"><div class="sl"></div><small>${SIG_T[k].t} bestätigt${sg[k].name?" – "+esc(sg[k].name):""}<br>${jfStamp(sg[k].ts)} Uhr</small></div>`:"";
     return `<div class="sigs">${one("annahme")}${one("abholung")}</div>`;
   }
+  let SIG_CLOSE=null;   // v76: offenes Unterschriftsfeld sauber schließen, bevor ein neues aufgeht (sonst bleibt der resize-Listener hängen)
   function openSigPad(id, k, opt={}){
-    const a=S.auftraege.find(x=>x.id===id); if(!a) return; $("#sigpad")?.remove();
+    const a=S.auftraege.find(x=>x.id===id); if(!a) return; SIG_CLOSE?.(true); $("#sigpad")?.remove();
     const kn=kunde(a.kundeId);
     document.body.insertAdjacentHTML("beforeend", `<div class="sigpad" id="sigpad" role="dialog" aria-modal="true" aria-label="${SIG_T[k].h}"><div class="sigcard">
       <h3>${SIG_T[k].h}</h3><p class="sigtxt"><b>Auftrag #${esc(a.nr)} · ${esc(a.geraet||"")}</b><br>${SIG_T[k].txt}</p>
@@ -4489,7 +4575,9 @@ function kundeMenu(id, row){
         const v=d/Math.max(1,p.t-q.t); p.w=Math.max(1.6, Math.min(3.6, 3.8-v*1.1))*.6+q.w*.4; cur.push(p); }
       const n=cur.length; if(n>=3){ g.setTransform(dpr,0,0,dpr,0,0); g.lineCap="round"; g.strokeStyle="#0b1b33"; seg(g,cur[n-3],cur[n-2],cur[n-1]); } };
     cv.onpointerup=cv.onpointercancel=()=>{ cur=null; redraw(); };
-    const close=()=>{ pad.classList.remove("on"); setTimeout(()=>pad.remove(),220); window.removeEventListener("resize",fit); };
+    const close=(sofort)=>{ if(SIG_CLOSE===close) SIG_CLOSE=null; window.removeEventListener("resize",fit);
+      const weg=()=>{ canvasFrei(cv); pad.remove(); }; if(sofort===true) weg(); else { pad.classList.remove("on"); setTimeout(weg,220); } };
+    SIG_CLOSE=close;
     $("#sigClr").onclick=()=>{ strokes=[]; area.classList.remove("has"); $("#sigOk").disabled=true; redraw(); };
     $("#sigNo").onclick=close; pad.onclick=e=>{ if(e.target===pad) close(); };
     $("#sigOk").onclick=()=>{
@@ -4498,7 +4586,7 @@ function kundeMenu(id, row){
       const padd=6, w=x1-x0+padd*2, h=y1-y0+padd*2, sc=Math.min(2.2, 560/w, 200/h), out=document.createElement("canvas");
       out.width=Math.max(20,Math.round(w*sc)); out.height=Math.max(20,Math.round(h*sc)); const og=out.getContext("2d");
       strokes.forEach(st=>drawStroke(og,st,sc,x0-padd,y0-padd));
-      const img=out.toDataURL("image/png"), fresh=S.auftraege.find(x=>x.id===id)||a;
+      const img=out.toDataURL("image/png"), fresh=S.auftraege.find(x=>x.id===id)||a; canvasFrei(out);
       save("auftraege", {...fresh, sign:{...(fresh.sign||{}), [k]:{img, ts:jfNow(), name:val("sigName")}}});
       close(); toast(`${SIG_T[k].t} unterschrieben`);
       if(!$("#sheet").hidden && $("#sTitle").textContent.includes(fresh.nr)) openJobDetail(id);
@@ -4727,7 +4815,7 @@ function kundeMenu(id, row){
           throw new Error("Die Lösch-Funktion ist in Supabase noch nicht eingerichtet (SQL „wb_delete_account“). Es wurde nichts gelöscht.");
         throw new Error("Löschen fehlgeschlagen: "+(error.message||"unbekannter Fehler")+" – es wurde nichts gelöscht.");
       }
-      LOGGING_OUT=true; clearInterval(pullTimer); try{ if(sbChan) sb.removeChannel(sbChan); }catch(e){}
+      LOGGING_OUT=true; cloudStop();
       try{ await c.auth.signOut({ scope:"local" }); }catch(e){}
       try{ localStorage.removeItem(SB_STORE); }catch(e){}
       lsSet(obKey(), null); lsSet("wb-owner", null); lsSet("wb-lastpull-"+uid, null); lsSet("wb-gemkey-"+uid, null);
@@ -4863,6 +4951,7 @@ function kundeMenu(id, row){
     try{
       if(canRec){
         V.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+        if(V.cancel || VOICE!==V){ V.stream.getTracks().forEach(t=>t.stop()); return; }   // v76: während der Mikrofon-Freigabe abgebrochen → Mikrofon sofort wieder aus
         const AC=window.AudioContext||window.webkitAudioContext; V.ac=new AC(); const an=V.ac.createAnalyser(); an.fftSize=256; V.ac.createMediaStreamSource(V.stream).connect(an);
         const data=new Uint8Array(an.frequencyBinCount);
         const draw=()=>{ an.getByteFrequencyData(data); bars.forEach((b,i)=>{ const v=data[2+i*2]||0; b.style.height=Math.max(6, Math.min(56, v/255*64))+"px"; }); V.raf=requestAnimationFrame(draw); }; draw();
@@ -4877,6 +4966,7 @@ function kundeMenu(id, row){
         sr.start();
       } else if(useAudio){ live.textContent="Aufnahme läuft – einfach frei erzählen."; }
     }catch(e){
+      if(V.cancel || VOICE!==V) return;                     // schon abgebrochen – nichts mehr anfassen
       close(); toast(e?.name==="NotAllowedError" ? "Mikrofon-Zugriff verweigert – in den iPhone-Einstellungen für WerkDoc/Safari erlauben" : "Mikrofon nicht verfügbar"); return;
     }
     $("#mpDone").onclick=async()=>{
