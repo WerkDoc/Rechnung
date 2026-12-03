@@ -51,6 +51,7 @@ Diese Teile in `src/legacy/app.js` dürfen bei Layout-/Design-Umbauten nicht ver
 
 ## Aktueller Stand (02.12.2026)
 - `main` = v75 (1-Tipp-Brücke Ausgabe → Kundenrechnung-Entwurf) + PR #9.
+- v76 (03.12.2026, Branch `claude/relaxed-sagan-s28dht`, PR offen): Speicher-/Stabilitäts-Audit, `rechnungPdf.js` unberührt. pdf.js-Dokumente werden nach dem Zeichnen zerstört (vorher blieb pro Vorschau ein Web-Worker hängen), `pdfVorschauFrei()` bricht laufende Vorschauen ab und gibt Canvases frei; OCR/Belege/Logo/Unterschrift geben Canvases frei; Sync mit In-Flight-Schutz (`cloudPush`/`cloudPull`/`cloudSyncNow`, `cloudStop`/`cloudLive`), Live-Änderungen gebündelt (`remoteFlush`); Suche entprellt (`renderSoon`); „Speicher voll“-Hinweis (`speicherVoll`) statt stillem Verwerfen. `APP_VER` + Cache-Name in `public/sw.js` bei jeder Version hochzählen.
 - PR #9: Im Modul darf der Gruß bis 266 mm reichen (`GRUSS_MAX`) und rückt bei Platzmangel näher an den Text (mind. 5 mm), statt allein auf Seite 2 zu rutschen (passierte bei offenen Rechnungen mit GiroCode). Vorschlagstext „Hinweis auf Rechnungen“ ohne feste Garantiedauer (widersprach der Garantie je Position).
 - Website-Function `rechnung-senden` lädt das Modul von Commit **`51cc250`**, ist deployt und live. Vom Nutzer geprüft: offene Rechnung = 1 Seite.
 - Erledigt (sichtbar an RE-037/2026): Nummern mit Jahreszahl ab 030, Kontoinhaber eingetragen, Anbindung an die Website läuft.

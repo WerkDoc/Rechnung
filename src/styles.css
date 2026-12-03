@@ -117,7 +117,10 @@ main{max-width:720px;margin:0 auto;padding:16px 16px 140px}
 :root{--neon:#14e04b;--neon-glow:rgba(20,224,75,.75)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--neon:#39ff6a;--neon-glow:rgba(57,255,106,.85)}}
 :root[data-theme="dark"]{--neon:#39ff6a;--neon-glow:rgba(57,255,106,.85)}
-.pill.s-fertig{animation:fertigGlow 1.3s ease-out infinite}
+/* v76: Leuchtring als eigene Ebene – animiert nur transform/opacity (GPU) statt box-shadow (Neuzeichnen in jedem Bild) */
+.pill.s-fertig{position:relative}
+.pill.s-fertig::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 0 4px var(--neon-glow);opacity:0;pointer-events:none;will-change:transform,opacity;animation:fertigRing 1.3s ease-out infinite}
+@keyframes fertigRing{0%{opacity:.9;transform:scale(.97,.85)}75%{opacity:0;transform:scale(1.1,1.4)}100%{opacity:0;transform:scale(1.1,1.4)}}
 .pill.s-fertig::before{background:var(--neon);box-shadow:0 0 6px 1px var(--neon-glow);animation:fertigDot 1.3s ease-in-out infinite}
 @keyframes fertigGlow{0%{box-shadow:0 0 0 0 var(--neon-glow)}75%{box-shadow:0 0 0 9px rgba(20,224,75,0)}100%{box-shadow:0 0 0 0 rgba(20,224,75,0)}}
 @keyframes fertigDot{0%,100%{transform:scale(1);box-shadow:0 0 4px 1px var(--neon-glow)}50%{transform:scale(1.35);box-shadow:0 0 10px 3px var(--neon-glow)}}
@@ -822,7 +825,7 @@ html.auth-open, html.auth-open body{overflow:hidden}
 .picker .pkdate .btn{flex:none}
 .pscrim{position:fixed;inset:0;background:rgba(5,12,20,.45);z-index:60}
 
-.toast{position:fixed;left:50%;bottom:calc(110px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;z-index:90;opacity:0;transition:.2s;pointer-events:none;max-width:calc(100% - 32px)}
+.toast{position:fixed;left:50%;bottom:calc(110px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(20px);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;z-index:90;opacity:0;transition:opacity .2s,transform .2s,bottom .2s;pointer-events:none;max-width:calc(100% - 32px)}
 .toast.on{opacity:1;transform:translateX(-50%)}
 .confirm{display:flex;flex-direction:column;gap:10px;background:var(--red-soft);border-radius:var(--r);padding:14px}
 .logoprev{display:flex;align-items:center;gap:12px;padding:12px 14px}
@@ -838,7 +841,7 @@ html.auth-open, html.auth-open body{overflow:hidden}
 /* tour */
 .tour{position:fixed;inset:0;z-index:80}
 .tour.noring{background:rgba(5,12,20,.6)}
-.t-ring{position:absolute;border-radius:18px;box-shadow:0 0 0 4px var(--hi),0 0 0 9999px rgba(5,12,20,.6);transition:all .25s ease;pointer-events:none}
+.t-ring{position:absolute;border-radius:18px;box-shadow:0 0 0 4px var(--hi),0 0 0 9999px rgba(5,12,20,.6);transition:top .25s ease,left .25s ease,width .25s ease,height .25s ease;pointer-events:none}
 .t-bub{position:absolute;left:16px;right:16px;margin:0 auto;max-width:420px;background:var(--surface);color:var(--fg);border-radius:20px;padding:18px 18px 14px;box-shadow:0 18px 50px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:10px;transition:top .25s ease}
 .t-head{display:flex;align-items:center;gap:10px}
 .t-num{width:28px;height:28px;border-radius:50%;background:var(--hi);color:#06101c;font-weight:800;display:grid;place-items:center;flex:none;font-size:14px}
@@ -1400,7 +1403,7 @@ body:has(.selbar) .toast{bottom:calc(168px + env(safe-area-inset-bottom,0px))}
 :root[data-theme="dark"] .pill-glass{background:linear-gradient(180deg,rgba(91,157,255,.24),rgba(91,157,255,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 8px rgba(0,0,0,.3)}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .tabs{border-color:rgba(255,255,255,.08);box-shadow:0 10px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06)}
   :root:not([data-theme="light"]) .pill-glass{background:linear-gradient(180deg,rgba(91,157,255,.24),rgba(91,157,255,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 2px 8px rgba(0,0,0,.3)}}
-@media (prefers-reduced-motion: reduce){*{transition:none!important}.pill.s-fertig,.pill.s-fertig::before,.day .dot.r{animation:none}}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}.pill.s-fertig,.pill.s-fertig::before,.pill.s-fertig::after,.day .dot.r,.cstate.sync i,.mpdot,.bslot.loading svg{animation:none}}
 @media (max-width:380px){.field label{min-width:90px}.tab{font-size:10.5px}.big{font-size:34px}.layouts{grid-template-columns:repeat(2,minmax(0,1fr))}.top h1{font-size:18px}}
 
 /* ---------- iPhone-App (Home-Bildschirm) ---------- */
